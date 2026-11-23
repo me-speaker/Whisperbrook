@@ -9,7 +9,8 @@ const ITEMS = {
 	"fish":{"name":"河鲫","group":"catch","price":6},
 	"herb":{"name":"马兰头","group":"forage","price":2}
 }
-const PEOPLE = {"carpenter":"陆木匠","shop":"阿禾","fisher":"周叔"}
+const PEOPLE = {"carpenter":"陆木匠","shop":"阿禾","fisher":"周叔","daughter":"阿菱"}
+const VENUES={"dock":"柳下渡口","square":"街口菜市","shed":"木工棚"}
 const FIELDS = ["bean","turnip","lotus","taro"]
 const CROPS = {"bean":[0,2],"turnip":[0,1,2,3],"lotus":[1],"taro":[2]}
 const SEASONS = ["春","夏","秋","冬"]
@@ -40,6 +41,69 @@ func upgrade_household(data:Dictionary) -> void:
 	data.merge({"energy":MAX_ENERGY,"water":CAN_SIZE,"can_level":0,"foraged":[],"gifts":{},"friendship":{},"zone":"farm","location":[],"tool":"hand","cleared":[],"delivery_day":0},false)
 	for i in data.cleared.size(): data.cleared[i]=int(data.cleared[i])
 	if not data.has("last_shipment"): data.last_shipment={}
+	if not data.has("visits"): data.visits=[]
+
+func pending_visit(host:String) -> Dictionary:
+	for v in s.visits:
+		if v.host==host and v.state in ["待答","已约","候你"]: return v
+	return {}
+
+func propose_visit(host:String,raw:Dictionary) -> String:
+	var day=raw.get("day")
+	var minute=raw.get("minute")
+	if raw.has("after_days"):
+		var days=raw.after_days
+		var hour=raw.get("hour")
+		if not (days is float or days is int) or days!=int(days) or not (hour is float or hour is int) or hour!=int(hour) or not (minute is int or minute is float) or minute!=int(minute) or minute<0 or minute>=60: return "还要核对见面的日期和钟点。"
+		day=s.day+int(days)
+		minute=int(hour)*60+minute
+	var title=raw.get("title")
+	if not host in PEOPLE or not raw.get("venue") in VENUES or not raw.get("kind") in ["meal","visit"] or not title is String or title.strip_edges().is_empty(): return "约的事情或地点还不清楚，请再商量。"
+	if not (day is int or day is float) or not (minute is int or minute is float): return "还要约定哪天、几点碰面。"
+	if day!=int(day) or minute!=int(minute) or day<s.day or day>s.day+14 or minute<420 or minute>1200 or (day==s.day and minute+60<=s.minutes): return "这个时辰无法赴约，请和对方另约时间。"
+	if not pending_visit(host).is_empty(): return "手记里已有这位居民的邀约。"
+	var v={"host":host,"title":title.strip_edges().left(45),"kind":raw.kind,"venue":raw.venue,"day":int(day),"minute":int(minute),"family":host=="fisher" and raw.get("family")==true,"state":"待答"}
+	s.visits.append(v)
+	return ""
+
+func visit_label(v:Dictionary) -> String:
+	return "第%d日 %02d:%02d · %s · %s%s"%[v.day,int(v.minute)/60,int(v.minute)%60,VENUES[v.venue],v.title,"（阿菱同来）" if v.family else ""]
+
+func answer_visit(v:Dictionary,accept:bool) -> String:
+	if v.state!="待答": return "这份邀约已有答复。"
+	if accept:
+		for other in s.visits:
+			if other.state in ["已约","候你"] and other.day==v.day and absf(other.minute-v.minute)<60: return "这个时辰已有约。"
+	v.state="已约" if accept else "婉拒"
+	log_line(v.state+" · "+visit_label(v))
+	update_visits()
+	return ""
+
+func update_visits() -> void:
+	for v in s.visits:
+		if v.state not in ["待答","已约","候你"]: continue
+		var elapsed:int=(s.day-v.day)*1440+s.minutes-v.minute
+		if elapsed>=60:
+			v.state="错过" if v.state!="待答" else "过期"
+			log_line(v.state+" · "+visit_label(v))
+		elif elapsed>=0 and v.state=="已约":
+			v.state="候你"
+			log_line(PEOPLE[v.host]+"已到"+VENUES[v.venue]+"等你。")
+
+func meeting_for(id:String) -> Dictionary:
+	for v in s.visits:
+		if v.state=="候你" and (v.host==id or (v.family and id=="daughter")): return v
+	return {}
+
+func attend_visit(v:Dictionary) -> bool:
+	if v.state!="候你" or s.zone!="market": return false
+	v.state="赴约"
+	s.friendship[v.host]=s.friendship.get(v.host,0)+1
+	if v.family: s.friendship.daughter=s.friendship.get("daughter",0)+1
+	if v.kind=="meal": s.energy=mini(MAX_ENERGY,int(s.energy)+8)
+	log_line("赴约 · "+visit_label(v))
+	later(20)
+	return true
 
 func capacity() -> int:
 	return CAN_SIZE+6*int(s.can_level)
@@ -119,7 +183,7 @@ func give(person:String,item:String) -> String:
 	if s.gifts.get(person,0)==s.day: return "今天已经送过礼了。"
 	s.bag[item]-=1
 	s.gifts[person]=s.day
-	var favourite:Dictionary={"shop":"bean","fisher":"herb","carpenter":"wood"}
+	var favourite:Dictionary={"shop":"bean","fisher":"herb","carpenter":"wood","daughter":"lotus"}
 	var change:=2 if favourite[person]==item else 1
 	s.friendship[person]=s.friendship.get(person,0)+change
 	var msg:="%s收下了%s%s" % [PEOPLE[person],ITEMS[item].name,"，看得出很喜欢。" if change==2 else "。"]
@@ -179,6 +243,7 @@ func log_line(line: String) -> void:
 
 func later(n: int) -> void:
 	s.minutes = mini(1320, s.minutes + n)
+	update_visits()
 
 func work_plot(index: int) -> String:
 	var p: Dictionary = s.plots[index]
@@ -343,6 +408,7 @@ func night() -> String:
 	log_line(line)
 	s.day += 1
 	s.minutes = 420
+	update_visits()
 	s.energy=MAX_ENERGY
 	s.foraged.clear()
 	for p in s.plots:

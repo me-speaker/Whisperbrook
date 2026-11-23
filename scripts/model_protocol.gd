@@ -1,6 +1,8 @@
 extends RefCounted
 
 const TOOL="draft_shipping_rule"
+const SOCIAL_TOOL="resident_reply"
+const SOCIAL_SCHEMA={"type":"object","properties":{"line":{"type":"string"},"accept_wood":{"type":"boolean"},"invite":{"type":"object","properties":{"title":{"type":"string"},"after_days":{"type":"integer"},"hour":{"type":"integer"},"minute":{"type":"integer"},"venue":{"type":"string","enum":["dock","square","shed"]},"kind":{"type":"string","enum":["meal","visit"]},"family":{"type":"boolean"}},"required":["title","after_days","hour","minute","venue","kind","family"]}},"required":["line"]}
 const SCHEMA={"type":"object","properties":{
 	"selector":{"type":"string","enum":["vegetable","bean","turnip","lotus","taro","wood","fish","herb"]},
 	"action":{"type":"string","enum":["keep","sell","workshop","remove"]},
@@ -17,6 +19,10 @@ static func headers(p:Dictionary, entry:Dictionary, key:String) -> PackedStringA
 
 static func payload(p:Dictionary, entry:Dictionary, system:String, context:Dictionary, spoken:bool) -> Dictionary:
 	var facts:=context.duplicate()
+	var social:bool=facts.erase("social_turn")
+	var tool_name:=SOCIAL_TOOL if social else TOOL
+	var schema:=SOCIAL_SCHEMA if social else SCHEMA
+	var description:="提交居民答话，以及本人发出的邀约。" if social else "提交拟定的托运规则，或填写需要澄清的问题。"
 	var words:String=facts.get("request",facts.get("player",""))
 	facts.erase("request")
 	facts.erase("player")
@@ -27,12 +33,12 @@ static func payload(p:Dictionary, entry:Dictionary, system:String, context:Dicti
 	var body:={"model":p.model}
 	body[entry.token_parameter]=1536
 	if not spoken:
-		system+=" 返回合法 JSON，对象键名和字符串值都用英文双引号。" if not tools else " 使用拟约工具提交约定或澄清问题。"
+		system+=" 返回合法 JSON，对象键名和字符串值都用英文双引号。" if not tools else description
 	if entry.protocol=="anthropic":
 		body.system=system+"\n"+briefing
 		body.messages=[user]
 		if tools:
-			body.tools=[{"name":TOOL,"description":"提交拟定的托运规则，或填写需要澄清的问题。","input_schema":SCHEMA}]
+			body.tools=[{"name":tool_name,"description":description,"input_schema":schema}]
 			body.tool_choice={"type":"auto"}
 	else:
 		var role:String=entry.get("system_role","system")
@@ -45,11 +51,11 @@ static func payload(p:Dictionary, entry:Dictionary, system:String, context:Dicti
 				body.thinking={"type":"disabled"}
 				body.reasoning_split=true
 		if tools:
-			body.tools=[{"type":"function","function":{"name":TOOL,"description":"提交拟约或澄清问题。","parameters":SCHEMA}}]
+			body.tools=[{"type":"function","function":{"name":tool_name,"description":description,"parameters":schema}}]
 			body.tool_choice="auto"
 	return body
 
-static func decode(entry:Dictionary, data:Dictionary, spoken:bool) -> Dictionary:
+static func decode(entry:Dictionary, data:Dictionary, spoken:bool, tool_name:=TOOL) -> Dictionary:
 	var content
 	if entry.protocol=="anthropic":
 		if data.get("stop_reason")=="max_tokens": return {"error":"模型回复达到输出上限。"}
@@ -65,14 +71,14 @@ static func decode(entry:Dictionary, data:Dictionary, spoken:bool) -> Dictionary
 			for call in m.tool_calls:
 				if not call is Dictionary: continue
 				var fn=call.get("function",{})
-				if fn is Dictionary and fn.get("name")==TOOL:
+				if fn is Dictionary and fn.get("name")==tool_name:
 					content=fn.get("arguments","")
 					break
 	if content is Array:
 		var text:=""
 		for part in content:
 			if not part is Dictionary: continue
-			if not spoken and part.get("type")=="tool_use" and part.get("name")==TOOL and part.get("input") is Dictionary:
+			if not spoken and part.get("type")=="tool_use" and part.get("name")==tool_name and part.get("input") is Dictionary:
 				return part.input
 			if part.get("type")=="text" and part.get("text") is String: text+=part.text
 		content=text

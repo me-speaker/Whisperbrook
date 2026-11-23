@@ -22,7 +22,8 @@ const FIXTURES={
 	"house":[Rect2(173,298,36,82),Rect2(795,264,38,122)]
 }
 const NAMES = {"home":"回屋歇息","box":"出货箱","shop":"阿禾的小铺","wood":"拾木料","dock":"旧渡口","carpenter":"陆木匠","fisher":"周叔","well":"井边汲水","angler":"抛竿","greens_a":"采马兰头","greens_b":"采马兰头"}
-const BARNS = {"carpenter":Color("#9b6749"),"shop":Color("#bc6452"),"fisher":Color("#536e76")}
+const BARNS = {"carpenter":Color("#9b6749"),"shop":Color("#bc6452"),"fisher":Color("#536e76"),"daughter":Color("#adb988")}
+const MEETING_SPOTS={"dock":Vector2(724,353),"square":Vector2(387,306),"shed":Vector2(841,242)}
 var farm
 var hero:=Vector2(280,252)
 var dest:=hero
@@ -241,9 +242,12 @@ func cycle_focus() -> void:
 	manual_focus=true
 
 func npc_dest(id: String) -> Vector2:
+	var visit:Dictionary=farm.meeting_for(id)
+	if not visit.is_empty(): return MEETING_SPOTS[visit.venue]+(Vector2(22,4) if id!=visit.host else Vector2.ZERO)
 	var noon_: bool=farm.s.minutes>=720
 	var late_: bool=farm.s.minutes>=960
 	match id:
+		"daughter": return Vector2(746,364) if not noon_ else (Vector2(557,246) if not late_ else Vector2(688,330))
 		"carpenter": return Vector2(823,227) if late_ else (Vector2(805,348) if noon_ else Vector2(841,254))
 		"fisher": return Vector2(720,360) if not (farm.s.day%2==0 and noon_) else Vector2(638,313)
 	return Vector2(570,217) if not late_ else Vector2(562,240)
@@ -347,6 +351,7 @@ func point(at: Vector2) -> void:
 	route.clear()
 
 func caption(id: String) -> String:
+	if id in farm.PEOPLE: return farm.PEOPLE[id]
 	if id=="bank": return "岸边抛竿"
 	if placing=="reclaim": return "平整空畦" if id.begins_with("plot") else "拆收箱板"
 	match id:
@@ -371,6 +376,24 @@ func rect(p: Vector2, size_: Vector2, color: String) -> void:
 	draw_rect(Rect2(p.round(),size_),Color(color))
 func block(x: float,y: float,w: float,h: float,c: String) -> void:
 	rect(Vector2(x,y),Vector2(w,h),c)
+
+func child(p:Vector2) -> void:
+	draw_set_transform(p.round())
+	block(-7,-2,14,3,"80856b")
+	block(-5,-6,3,6,"515f59")
+	block(2,-6,3,6,"515f59")
+	block(-6,-15,12,10,"829e82")
+	block(-4,-15,8,8,"adc09a")
+	block(-6,-9,12,2,"9c6863")
+	block(-5,-23,10,9,"edc595")
+	block(-5,-25,10,4,"47473e")
+	for side in [-1,1]:
+		block(side*6-2,-25,4,4,"484a3f")
+		block(side*6-2,-22,4,2,"c78377")
+	block(2,-20,2,2,"554e40")
+	block(-7,-12,3,4,"dfb789")
+	block(5,-13,3,4,"dfb789")
+	draw_set_transform(Vector2.ZERO)
 
 func person(p: Vector2, coat: Color, is_hero: bool, straw: bool=false) -> void:
 	var x:=roundf(p.x)
@@ -574,6 +597,7 @@ func _draw() -> void:
 	actors.sort_custom(func(a,b): return a.p.y<b.p.y)
 	for a in actors:
 		match a.id:
+			"daughter": child(a.p)
 			"chest": chest(a.p)
 			"stall": market_stall()
 			_: person(a.p,Color("#507c77") if a.id=="hero" else BARNS[a.id],a.id=="hero",a.id=="fisher")

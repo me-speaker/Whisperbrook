@@ -236,6 +236,13 @@ func _process(dt: float) -> void:
 			sfx.note(830,0.23)
 			notify("浮子沉了！点水面或按 E 收竿。",2)
 		if fishing_time>=bite_at+2.0: finish_fishing(false)
+	if not map.paused and not map.casting:
+		for visit in farm.s.visits:
+			if visit.state=="候你" and not visit.get("reminded",false):
+				visit.reminded=true
+				notify(farm.PEOPLE[visit.host]+"在"+farm.VENUES[visit.venue]+"等你："+visit.title,9)
+				persist()
+				break
 	marker.visible=map.closest!="" and not map.paused
 	if marker.visible:
 		marker.text="E  "+map.caption(map.closest)
@@ -471,7 +478,7 @@ func interact(id:String) -> void:
 					persist()
 					sfx.note(720,0.6,true),true)
 			action("去找周叔",func():npc_page("fisher"))
-		"shop","carpenter","fisher": npc_page(id)
+		"shop","carpenter","fisher","daughter": npc_page(id)
 
 func ferry_line() -> String:
 	if farm.s.boat<8: return "晴日能听见木匠的锤声。"
@@ -560,6 +567,8 @@ func bag_page() -> void:
 
 func history_page() -> void:
 	sheet("生活手记","history")
+	for v in farm.s.visits:
+		if v.state in ["待答","已约","候你"]: para(v.state+" · "+farm.PEOPLE[v.host]+" · "+farm.visit_label(v),15)
 	para("%s · 明日%s　　%s" % [farm.SEASONS[farm.season()],farm.weather(farm.s.day+1),ferry_line()],14)
 	if not farm.s.last_shipment.is_empty(): action("查上一班晚船的实收单",func():show_bill(farm.s.last_shipment))
 	if farm.s.log.is_empty(): para("今天刚到柳汊。第一笔出货会记在这里。")
@@ -650,10 +659,41 @@ func manual_rule() -> void:
 	content.add_child(amount)
 	action("核对这项约定",func():rule_preview({"selector":ids[selector.selected],"action":["keep","sell","workshop"][choice.selected],"count":int(amount.value)}),true)
 
+func appointment_card(id:String) -> void:
+	var v:Dictionary=farm.meeting_for(id)
+	if v.is_empty(): v=farm.pending_visit(id)
+	if v.is_empty(): return
+	para(v.state+" · "+farm.visit_label(v),17)
+	if v.state=="待答":
+		for consent in [true,false]:
+			action("应下这场约" if consent else "这次婉拒",func():
+				var reason:String=farm.answer_visit(v,consent)
+				persist()
+				npc_page(id)
+				if reason!="": para(reason),consent)
+	elif v.state=="候你":
+		var at_venue:bool=map.positions.has(id) and map.positions[id].distance_to(map.npc_dest(id))<4
+		if v.family:
+			for person in [v.host,"daughter"]:
+				at_venue=at_venue and map.positions.has(person) and map.positions[person].distance_to(map.npc_dest(person))<4
+		if at_venue and map.spots.has(id) and map.in_reach(id):
+			action("坐下一起吃" if v.kind=="meal" else "上前赴约",func():
+				if farm.attend_visit(v):
+					persist()
+					sheet(v.title,"meeting")
+					var company:String=farm.PEOPLE[v.host]+("、阿菱" if v.family else "")
+					para("你和%s在%s一道%s。" % [company,farm.VENUES[v.venue],"吃了顿饭" if v.kind=="meal" else "坐下来聊了会儿"])
+					if v.family and v.kind=="meal": para("阿菱把筷子一双双摆齐，给你留了靠河的位子。")
+					para("过了二十分钟。这次相聚已记进生活手记。"),true)
+		else: para("到"+farm.VENUES[v.venue]+"碰头，等同行的人到齐再上前。",14)
+
 func npc_page(id:String) -> void:
 	npc=id
 	sheet(farm.PEOPLE[id],"npc")
+	appointment_card(id)
 	match id:
+		"daughter":
+			para("周叔家的阿菱，发髻上系着两条藕色布带。")
 		"shop":
 			para("红布菜铺　·　已收到镇上鲜菜 %d 份" % farm.s.sold_veg)
 			para("「早市有人问头茬菜呢。」" if farm.s.sold_veg<8 else "「昨日的菜有人回头来买，我把门口的空筐也摆上啦。」")
@@ -706,6 +746,8 @@ func npc_page(id:String) -> void:
 						para(msg)))
 	var history:Array=farm.s.talk.get(id,[])
 	if not history.is_empty():
+		if farm.pending_visit(id).is_empty() and farm.meeting_for(id).is_empty():
+			action("核对上次聊过的邀约",func():chat(id,"我们先前有没有约好一起做什么？若有，请重新和我定下可赴约的时间地点；没约过就照实说。"))
 		for turn in history.slice(-2):
 			para("你："+turn.player+"\n"+farm.PEOPLE[id]+"："+turn.reply,14)
 	var field:=line_input("和"+farm.PEOPLE[id]+"聊一句…")
@@ -733,10 +775,13 @@ func chat(id:String, words:String) -> void:
 		farm.s.boat_agreed=true
 		farm.log_line("陆木匠在交谈中同意收料。")
 	farm.later(8)
+	var invite_note:=""
+	if answer.get("invite") is Dictionary: invite_note=farm.propose_visit(id,answer.invite)
 	persist()
 	npc_page(id)
+	if invite_note!="": para(invite_note)
 
-const MODEL_ROLES={"default":"全镇默认","clerk":"账房先生","shop":"阿禾","carpenter":"陆木匠","fisher":"周叔"}
+const MODEL_ROLES={"default":"全镇默认","clerk":"账房先生","shop":"阿禾","carpenter":"陆木匠","fisher":"周叔","daughter":"阿菱"}
 
 func model_select(captions:Array, selected:int) -> OptionButton:
 	var pick:=OptionButton.new()
