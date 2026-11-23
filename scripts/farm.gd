@@ -11,6 +11,7 @@ const ITEMS = {
 }
 const PEOPLE = {"carpenter":"陆木匠","shop":"阿禾","fisher":"周叔","daughter":"阿菱"}
 const VENUES={"dock":"柳下渡口","square":"街口菜市","shed":"木工棚"}
+const VISIT_COMPANIONS={"fisher":{"daughter":"阿菱"}}
 const FIELDS = ["bean","turnip","lotus","taro"]
 const CROPS = {"bean":[0,2],"turnip":[0,1,2,3],"lotus":[1],"taro":[2]}
 const SEASONS = ["春","夏","秋","冬"]
@@ -62,12 +63,31 @@ func propose_visit(host:String,raw:Dictionary) -> String:
 	if not (day is int or day is float) or not (minute is int or minute is float): return "还要约定哪天、几点碰面。"
 	if day!=int(day) or minute!=int(minute) or day<s.day or day>s.day+14 or minute<420 or minute>1200 or (day==s.day and minute+60<=s.minutes): return "这个时辰无法赴约，请和对方另约时间。"
 	if not pending_visit(host).is_empty(): return "手记里已有这位居民的邀约。"
-	var v={"host":host,"title":title.strip_edges().left(45),"kind":raw.kind,"venue":raw.venue,"day":int(day),"minute":int(minute),"family":host=="fisher" and raw.get("family")==true,"state":"待答"}
+	for visit in s.visits:
+		if visit.host==host and visit.day==day and visit.minute==minute and visit.venue==raw.venue:
+			return "手记里已经记过这次见面。"
+	var companions=raw.get("companions",[])
+	if not companions is Array: return "还要核对同行的人。"
+	var allowed:Dictionary=VISIT_COMPANIONS.get(host,{})
+	var guests:Array=[]
+	for person in companions:
+		if not person is String or not allowed.has(person): return "还要核对同行的人。"
+		if person not in guests: guests.append(person)
+	var v={"host":host,"title":title.strip_edges().left(45),"kind":raw.kind,"venue":raw.venue,"day":int(day),"minute":int(minute),"companions":guests,"state":"待答"}
 	s.visits.append(v)
 	return ""
 
+func visit_companions(v:Dictionary) -> Array:
+	if v.has("companions"): return v.companions
+	return ["daughter"] if v.host=="fisher" and v.get("family",false)==true else []
+
+func visit_party(v:Dictionary) -> String:
+	var names:=PackedStringArray([PEOPLE[v.host]])
+	for person in visit_companions(v): names.append(PEOPLE[person])
+	return "、".join(names)
+
 func visit_label(v:Dictionary) -> String:
-	return "第%d日 %02d:%02d · %s · %s%s"%[v.day,int(v.minute)/60,int(v.minute)%60,VENUES[v.venue],v.title,"（阿菱同来）" if v.family else ""]
+	return "第%d日 %02d:%02d · %s · %s · %s"%[v.day,int(v.minute)/60,int(v.minute)%60,VENUES[v.venue],v.title,visit_party(v)]
 
 func answer_visit(v:Dictionary,accept:bool) -> String:
 	if v.state!="待答": return "这份邀约已有答复。"
@@ -92,14 +112,15 @@ func update_visits() -> void:
 
 func meeting_for(id:String) -> Dictionary:
 	for v in s.visits:
-		if v.state=="候你" and (v.host==id or (v.family and id=="daughter")): return v
+		if v.state=="候你" and (v.host==id or id in visit_companions(v)): return v
 	return {}
 
 func attend_visit(v:Dictionary) -> bool:
 	if v.state!="候你" or s.zone!="market": return false
 	v.state="赴约"
 	s.friendship[v.host]=s.friendship.get(v.host,0)+1
-	if v.family: s.friendship.daughter=s.friendship.get("daughter",0)+1
+	for person in visit_companions(v):
+		s.friendship[person]=s.friendship.get(person,0)+1
 	if v.kind=="meal": s.energy=mini(MAX_ENERGY,int(s.energy)+8)
 	log_line("赴约 · "+visit_label(v))
 	later(20)

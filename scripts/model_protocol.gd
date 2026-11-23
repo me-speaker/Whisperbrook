@@ -2,7 +2,19 @@ extends RefCounted
 
 const TOOL="draft_shipping_rule"
 const SOCIAL_TOOL="resident_reply"
-const SOCIAL_SCHEMA={"type":"object","properties":{"line":{"type":"string"},"accept_wood":{"type":"boolean"},"invite":{"type":"object","properties":{"title":{"type":"string"},"after_days":{"type":"integer"},"hour":{"type":"integer"},"minute":{"type":"integer"},"venue":{"type":"string","enum":["dock","square","shed"]},"kind":{"type":"string","enum":["meal","visit"]},"family":{"type":"boolean"}},"required":["title","after_days","hour","minute","venue","kind","family"]}},"required":["line"]}
+const SOCIAL_SCHEMA={"type":"object","properties":{
+	"line":{"type":"string"},"accept_wood":{"type":"boolean"},"event_candidate":{"type":"boolean"}
+},"required":["line","event_candidate"]}
+const EVENT_TOOL="interpret_resident_event"
+const EVENT_SCHEMA={"type":"object","properties":{
+	"status":{"type":"string","enum":["schedule","clarify","no_event"]},
+	"question":{"type":"string"},
+	"invite":{"type":"object","properties":{
+		"title":{"type":"string"},"after_days":{"type":"integer"},
+		"hour":{"type":"integer"},"minute":{"type":"integer"},"venue":{"type":"string"},
+		"kind":{"type":"string","enum":["meal","visit"]},"companions":{"type":"array","items":{"type":"string"}}
+	},"required":["title","after_days","hour","minute","venue","kind","companions"]}
+},"required":["status"]}
 const SCHEMA={"type":"object","properties":{
 	"selector":{"type":"string","enum":["vegetable","bean","turnip","lotus","taro","wood","fish","herb"]},
 	"action":{"type":"string","enum":["keep","sell","workshop","remove"]},
@@ -19,10 +31,17 @@ static func headers(p:Dictionary, entry:Dictionary, key:String) -> PackedStringA
 
 static func payload(p:Dictionary, entry:Dictionary, system:String, context:Dictionary, spoken:bool) -> Dictionary:
 	var facts:=context.duplicate()
-	var social:bool=facts.erase("social_turn")
-	var tool_name:=SOCIAL_TOOL if social else TOOL
-	var schema:=SOCIAL_SCHEMA if social else SCHEMA
-	var description:="提交居民答话，以及本人发出的邀约。" if social else "提交拟定的托运规则，或填写需要澄清的问题。"
+	var tool_name:=str(facts.get("reply_tool",TOOL))
+	facts.erase("reply_tool")
+	var schema:=SCHEMA
+	var description:="提交拟定的托运规则，或填写需要澄清的问题。"
+	match tool_name:
+		SOCIAL_TOOL:
+			schema=SOCIAL_SCHEMA
+			description="提交居民答话，并标明这轮是否有新的行动意向。"
+		EVENT_TOOL:
+			schema=EVENT_SCHEMA
+			description="提交引擎可执行的邀约，或说明还需核对什么。"
 	var words:String=facts.get("request",facts.get("player",""))
 	facts.erase("request")
 	facts.erase("player")

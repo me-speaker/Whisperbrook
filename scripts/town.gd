@@ -673,17 +673,14 @@ func appointment_card(id:String) -> void:
 				if reason!="": para(reason),consent)
 	elif v.state=="候你":
 		var at_venue:bool=map.positions.has(id) and map.positions[id].distance_to(map.npc_dest(id))<4
-		if v.family:
-			for person in [v.host,"daughter"]:
-				at_venue=at_venue and map.positions.has(person) and map.positions[person].distance_to(map.npc_dest(person))<4
+		for person in [v.host]+farm.visit_companions(v):
+			at_venue=at_venue and map.positions.has(person) and map.positions[person].distance_to(map.npc_dest(person))<4
 		if at_venue and map.spots.has(id) and map.in_reach(id):
 			action("坐下一起吃" if v.kind=="meal" else "上前赴约",func():
 				if farm.attend_visit(v):
 					persist()
 					sheet(v.title,"meeting")
-					var company:String=farm.PEOPLE[v.host]+("、阿菱" if v.family else "")
-					para("你和%s在%s一道%s。" % [company,farm.VENUES[v.venue],"吃了顿饭" if v.kind=="meal" else "坐下来聊了会儿"])
-					if v.family and v.kind=="meal": para("阿菱把筷子一双双摆齐，给你留了靠河的位子。")
+					para("你和%s在%s一道%s。" % [farm.visit_party(v),farm.VENUES[v.venue],"吃了顿饭" if v.kind=="meal" else "坐下来聊了会儿"])
 					para("过了二十分钟。这次相聚已记进生活手记。"),true)
 		else: para("到"+farm.VENUES[v.venue]+"碰头，等同行的人到齐再上前。",14)
 
@@ -746,8 +743,8 @@ func npc_page(id:String) -> void:
 						para(msg)))
 	var history:Array=farm.s.talk.get(id,[])
 	if not history.is_empty():
-		if farm.pending_visit(id).is_empty() and farm.meeting_for(id).is_empty():
-			action("核对上次聊过的邀约",func():chat(id,"我们先前有没有约好一起做什么？若有，请重新和我定下可赴约的时间地点；没约过就照实说。"))
+		if farm.pending_visit(id).is_empty() and farm.meeting_for(id).is_empty() and not history.back().get("registered_visit",false):
+			action("核对这段对话里的邀约",func():review_invitation(id))
 		for turn in history.slice(-2):
 			para("你："+turn.player+"\n"+farm.PEOPLE[id]+"："+turn.reply,14)
 	var field:=line_input("和"+farm.PEOPLE[id]+"聊一句…")
@@ -769,17 +766,52 @@ func chat(id:String, words:String) -> void:
 		para(str(answer.get("error","没有听清，请再说一次。")))
 		return
 	if not farm.s.talk.has(id): farm.s.talk[id]=[]
-	farm.s.talk[id].append({"player":words,"reply":answer.line.strip_edges().left(300)})
+	farm.s.talk[id].append({"player":words,"reply":answer.line.strip_edges().left(300),"day":farm.s.day,"minute":farm.s.minutes})
 	if farm.s.talk[id].size()>12: farm.s.talk[id].pop_front()
 	if id=="carpenter" and answer.get("accept_wood",false)==true and farm.s.boat<8 and not farm.s.boat_agreed:
 		farm.s.boat_agreed=true
 		farm.log_line("陆木匠在交谈中同意收料。")
 	farm.later(8)
-	var invite_note:=""
-	if answer.get("invite") is Dictionary: invite_note=farm.propose_visit(id,answer.invite)
 	persist()
 	npc_page(id)
-	if invite_note!="": para(invite_note)
+	if answer.get("event_candidate",false)==true and farm.pending_visit(id).is_empty():
+		await review_invitation(id,false)
+
+func review_invitation(id:String,manual:=true) -> void:
+	if ai.busy:
+		if manual: para("还有回信在路上，稍后再核对。")
+		return
+	if not farm.pending_visit(id).is_empty(): return
+	var history:Array=farm.s.talk.get(id,[])
+	if history.is_empty() or history.back().get("registered_visit",false): return
+	var turn:Dictionary=history.back()
+	var reviewed_day:int=farm.s.day
+	var version:=epoch
+	var feedback:=para("正在核对这份邀约能否登记……")
+	var result:Dictionary=await ai.interpret_event(farm,id)
+	var notice:=""
+	match result.get("status",""):
+		"schedule":
+			if result.get("invite") is Dictionary:
+				if farm.s.day!=reviewed_day:
+					notice="这份邀约跨过了一天，请重新核对时间。"
+				else: notice=farm.propose_visit(id,result.invite)
+				if notice=="":
+					turn.registered_visit=true
+					persist()
+					if epoch==version: npc_page(id)
+					else: notify("新邀约已写入生活手记，等你答复。")
+					return
+			else: notice="邀约的时间或地点还不清楚。"
+		"clarify":
+			notice="还需核对："+str(result.get("question","请和对方商量时间、地点和同行的人。")).left(160)
+		"no_event":
+			if manual: notice="这段对话里还没有可以登记的邀约。"
+		_:
+			notice="这次未能核对邀约，可从对话页重试。"
+	if epoch==version:
+		if notice=="": feedback.queue_free()
+		else: feedback.text=notice
 
 const MODEL_ROLES={"default":"全镇默认","clerk":"账房先生","shop":"阿禾","carpenter":"陆木匠","fisher":"周叔","daughter":"阿菱"}
 
