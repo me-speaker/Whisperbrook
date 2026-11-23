@@ -115,16 +115,28 @@ func run() -> void:
 	if "--capture" in OS.get_cmdline_user_args():
 		await RenderingServer.frame_post_draw
 		root.get_texture().get_image().save_png(OS.get_environment("TEMP").path_join("liucha-free-yard.png"))
-	map.travel("house",Vector2(296,254))
+	map.travel("house",Vector2(349,269))
 	await process_frame
 	await process_frame
 	var before:Vector2=map.hero
 	press(KEY_E)
-	check(game.page=="home" and before==map.hero,"E opens bed from the side outside the old center radius")
+	check(game.page=="home" and before==map.hero,"E opens bed from the side of the furniture footprint")
 	game.close_sheet()
 	map.travel("market",Vector2(254,307))
 	await process_frame
 	await process_frame
+	var here:Vector2=map.positions.daughter
+	f.s.minutes=840
+	await create_timer(0.35).timeout
+	var direction:Vector2=map.actor_headings.daughter
+	var step:=int(map.actor_steps.daughter)
+	var art=map.actor_art
+	check(here.distance_to(map.positions.daughter)>0 and step!=0 and art.frame("daughter",direction,step).texture!=art.frame("daughter",direction,0).texture,"NPC movement picks a distinct walking frame")
+	map.paused=true
+	await process_frame
+	await process_frame
+	check(map.actor_steps.daughter==0,"NPC returns to idle while paused")
+	map.paused=false
 	before=map.hero
 	click(Vector2(266,250))
 	await settle()

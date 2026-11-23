@@ -1,5 +1,6 @@
 extends Node2D
 
+const PixelActor=preload("res://scripts/pixel_actor.gd")
 signal arrived(key: String)
 signal day_ended
 const ZONE_NAMES={"farm":"春畦小院","market":"柳汊镇街","marsh":"芦湾浅滩","house":"姨婆家"}
@@ -7,29 +8,34 @@ const LOCATIONS={
 	"farm":{"home":Vector2(235,210),"box":Vector2(325,220),"well":Vector2(515,224),"wood":Vector2(826,222),"east":Vector2(911,265)},
 	"market":{"west":Vector2(50,270),"east":Vector2(911,274),"dock":Vector2(778,379),"board":Vector2(325,282)},
 	"marsh":{"west":Vector2(50,270),"greens_a":Vector2(282,262),"greens_b":Vector2(542,305),"angler":Vector2(696,347)},
-	"house":{"bed":Vector2(223,243),"stove":Vector2(709,211),"pantry":Vector2(736,333),"outside":Vector2(472,428)}
+	"house":{"outside":Vector2(478,428)}
 }
 const WALKWAYS={
 	"farm":[Rect2(29,219,901,212),Rect2(190,194,128,58),Rect2(475,199,87,53)],
 	"market":[Rect2(40,242,884,139),Rect2(155,199,115,60),Rect2(473,183,138,81),Rect2(752,201,147,64)],
 	"marsh":[Rect2(38,232,595,94),Rect2(214,202,316,70),Rect2(510,262,218,74),Rect2(651,288,85,72),Rect2(85,308,533,41)],
-	"house":[Rect2(184,221,634,197),Rect2(652,195,110,82),Rect2(455,379,79,75)]
+	"house":[Rect2(219,218,528,189),Rect2(447,392,63,53)]
 }
 const FIXTURES={
 	"farm":[Rect2(493,186,40,28)],
 	"market":[Rect2(211,265,79,19),Rect2(311,271,29,12)],
 	"marsh":[Rect2(322,205,28,16)],
-	"house":[Rect2(173,298,36,82),Rect2(795,264,38,122)]
+	"house":[Rect2(349,215,58,28),Rect2(216,337,68,49),Rect2(284,353,31,26)]
+}
+# World-space furniture ground contact and visible top, authored against the room art.
+const HOUSE_PROPS={
+	"bed":{"floor":Rect2(246,222,82,43),"top":185},
+	"stove":{"floor":Rect2(613,211,104,39),"top":174},
+	"pantry":{"floor":Rect2(716,285,44,73),"top":228}
 }
 const NAMES = {"home":"回屋歇息","box":"出货箱","shop":"阿禾的小铺","wood":"拾木料","dock":"旧渡口","carpenter":"陆木匠","fisher":"周叔","well":"井边汲水","angler":"抛竿","greens_a":"采马兰头","greens_b":"采马兰头"}
-const BARNS = {"carpenter":Color("#9b6749"),"shop":Color("#bc6452"),"fisher":Color("#536e76"),"daughter":Color("#adb988")}
+const RESIDENTS=["carpenter","shop","fisher","daughter"]
 const MEETING_SPOTS={"dock":Vector2(724,353),"square":Vector2(387,306),"shed":Vector2(841,242)}
 var farm
 var hero:=Vector2(280,252)
 var dest:=hero
 var target:=""
 var heading:=1
-var facing:=1
 var look_direction:=Vector2.DOWN
 var walking:=false
 var paused:=false
@@ -38,6 +44,9 @@ var clock:=0.0
 var spots: Dictionary={}
 var closest:=""
 var positions: Dictionary={}
+var actor_art:=PixelActor.new()
+var actor_headings:Dictionary={}
+var actor_steps:Dictionary={}
 var font: Font
 var placing:=""
 var backdrop:=Sprite2D.new()
@@ -57,7 +66,7 @@ func flourish(tool:String) -> void:
 
 func travel(zone:String,spawn:Vector2) -> void:
 	farm.s.zone=zone
-	var files:Dictionary={"farm":"res://assets/homestead.png","market":"res://assets/village.png","marsh":"res://assets/reedbank.png","house":"res://assets/interior.png"}
+	var files:Dictionary={"farm":"res://assets/homestead.png","market":"res://assets/village.png","marsh":"res://assets/reedbank.png","house":"res://assets/farmhouse_room.png"}
 	backdrop.texture=load(files[zone])
 	backdrop.scale=Vector2(960,540)/backdrop.texture.get_size()
 	nav.region=Rect2i(0,0,96,54)
@@ -68,12 +77,16 @@ func travel(zone:String,spawn:Vector2) -> void:
 	refresh_navigation()
 	hero=area(spawn)
 	positions.clear()
+	actor_headings.clear()
+	actor_steps.clear()
 	if zone=="market":
-		for id in BARNS: positions[id]=npc_dest(id)
+		for id in RESIDENTS: positions[id]=npc_dest(id)
 	set_placement("")
 
 func refresh_navigation() -> void:
 	barriers=FIXTURES[farm.s.zone].duplicate()
+	if farm.s.zone=="house":
+		for prop in HOUSE_PROPS.values(): barriers.append(prop.floor)
 	if farm.s.zone=="farm":
 		for site in farm.s.chests: barriers.append(Rect2(site_position(site)-Vector2(14,7),Vector2(28,10)))
 		if farm.s.legacy_box: barriers.append(Rect2(311,213,28,10))
@@ -117,6 +130,8 @@ func update_spots() -> void:
 	if placing!="reclaim":
 		spots.merge(LOCATIONS[farm.s.zone])
 		spots.merge(positions,true)
+		if farm.s.zone=="house":
+			for id in HOUSE_PROPS: spots[id]=HOUSE_PROPS[id].floor.get_center()
 		if farm.s.zone=="marsh" and farm.s.tool=="rod": spots["bank"]=Vector2(351,347)
 	if farm.s.zone!="farm": return
 	if farm.s.legacy_box: spots["box"]=LOCATIONS.farm.box
@@ -196,6 +211,7 @@ func path_to(a:Vector2,b:Vector2) -> PackedVector2Array:
 	return result
 
 func footprint(id:String) -> Rect2:
+	if farm.s.zone=="house" and id in HOUSE_PROPS: return HOUSE_PROPS[id].floor
 	var half:=Vector2(11,7)
 	match id:
 		"bank": return Rect2(85,345,532,4)
@@ -203,8 +219,6 @@ func footprint(id:String) -> Rect2:
 		"well": half=Vector2(27,11)
 		"wood": half=Vector2(52,15)
 		"board": return Rect2(211,269,131,17)
-		"bed": half=Vector2(64,14)
-		"stove","pantry": half=Vector2(50,17)
 		"dock": half=Vector2(42,12)
 		"east","west","outside": half=Vector2(9,12)
 	if id.begins_with("plot") or id.begins_with("site"): half=farm.TILE*0.5-Vector2(4,5)
@@ -243,11 +257,11 @@ func cycle_focus() -> void:
 
 func npc_dest(id: String) -> Vector2:
 	var visit:Dictionary=farm.meeting_for(id)
-	if not visit.is_empty(): return MEETING_SPOTS[visit.venue]+(Vector2(22,4) if id!=visit.host else Vector2.ZERO)
+	if not visit.is_empty(): return MEETING_SPOTS[visit.venue]+(Vector2(42,7) if id!=visit.host else Vector2.ZERO)
 	var noon_: bool=farm.s.minutes>=720
 	var late_: bool=farm.s.minutes>=960
 	match id:
-		"daughter": return Vector2(746,364) if not noon_ else (Vector2(557,246) if not late_ else Vector2(688,330))
+		"daughter": return Vector2(764,366) if not noon_ else (Vector2(526,252) if not late_ else Vector2(688,330))
 		"carpenter": return Vector2(823,227) if late_ else (Vector2(805,348) if noon_ else Vector2(841,254))
 		"fisher": return Vector2(720,360) if not (farm.s.day%2==0 and noon_) else Vector2(638,313)
 	return Vector2(570,217) if not late_ else Vector2(562,240)
@@ -256,9 +270,10 @@ func _process(dt: float) -> void:
 	if farm==null: return
 	anim+=dt
 	swing=maxf(0,swing-dt)
-	for id in (BARNS.keys() if farm.s.zone=="market" else []):
-		if not positions.has(id): positions[id]=npc_dest(id)
-		if not paused: positions[id]=positions[id].move_toward(npc_dest(id),dt*20)
+	for id in positions:
+		var before:Vector2=positions[id]
+		if not paused: positions[id]=before.move_toward(npc_dest(id),dt*42)
+		update_actor_motion(id,positions[id]-before,5.0)
 	update_spots()
 	walking=false
 	if not paused:
@@ -304,10 +319,10 @@ func _process(dt: float) -> void:
 				hero=hero.move_toward(route[0],dt*165)
 				if hero.distance_to(route[0])<0.2: route.remove_at(0)
 		walking=last.distance_to(hero)>0.05
+		update_actor_motion("hero",hero-last,15.0)
 		if walking:
 			look_direction=(hero-last).normalized()
 			if absf(last.x-hero.x)>0.1: heading=1 if hero.x>last.x else -1
-			facing=1 if hero.y>=last.y else -1
 		if not target.is_empty() and spots.has(target) and in_reach(target):
 			var done:=target
 			target=""
@@ -326,15 +341,20 @@ func point(at: Vector2) -> void:
 		var ground:bool=id.begins_with("plot") or id.begins_with("site")
 		var offset:=Vector2.ZERO if ground else Vector2(0,-11)
 		var d=at.distance_to(spots[id]+offset)
-		var hit:=Rect2(Vector2(spots[id])-farm.TILE/2,farm.TILE).has_point(at) if ground else Rect2(Vector2(spots[id])-Vector2(14,32),Vector2(28,39)).has_point(at)
+		var height:float=actor_art.height_of(id) if id in RESIDENTS else 32.0
+		var hit:=Rect2(Vector2(spots[id])-farm.TILE/2,farm.TILE).has_point(at) if ground else Rect2(Vector2(spots[id])-Vector2(19,height),Vector2(38,height+7)).has_point(at)
 		if hit and d<score:
 			pick=id
 			score=d
 	if pick=="" and placing=="":
 		if farm.s.zone=="house":
-			if Rect2(88,90,246,150).has_point(at): pick="bed"
-			elif Rect2(603,69,193,154).has_point(at): pick="stove"
-			elif Rect2(734,203,174,183).has_point(at): pick="pantry"
+			for id in HOUSE_PROPS:
+				var prop:Dictionary=HOUSE_PROPS[id]
+				var bounds:Rect2=prop.floor
+				var silhouette:=Rect2(bounds.position.x,prop.top,bounds.size.x,bounds.end.y-prop.top)
+				if silhouette.has_point(at):
+					pick=id
+					break
 		if farm.s.zone=="farm" and Rect2(142,106,126,94).has_point(at): pick="home"
 		if farm.s.zone=="farm" and Rect2(772,102,118,98).has_point(at): pick="wood"
 		if farm.s.zone=="farm" and Rect2(483,168,62,58).has_point(at): pick="well"
@@ -377,64 +397,24 @@ func rect(p: Vector2, size_: Vector2, color: String) -> void:
 func block(x: float,y: float,w: float,h: float,c: String) -> void:
 	rect(Vector2(x,y),Vector2(w,h),c)
 
-func child(p:Vector2) -> void:
-	draw_set_transform(p.round())
-	block(-7,-2,14,3,"80856b")
-	block(-5,-6,3,6,"515f59")
-	block(2,-6,3,6,"515f59")
-	block(-6,-15,12,10,"829e82")
-	block(-4,-15,8,8,"adc09a")
-	block(-6,-9,12,2,"9c6863")
-	block(-5,-23,10,9,"edc595")
-	block(-5,-25,10,4,"47473e")
-	for side in [-1,1]:
-		block(side*6-2,-25,4,4,"484a3f")
-		block(side*6-2,-22,4,2,"c78377")
-	block(2,-20,2,2,"554e40")
-	block(-7,-12,3,4,"dfb789")
-	block(5,-13,3,4,"dfb789")
-	draw_set_transform(Vector2.ZERO)
+func update_actor_motion(id:String,movement:Vector2,stride:float) -> void:
+	if movement.length_squared()<0.0001:
+		actor_steps[id]=0.0
+		return
+	actor_headings[id]=movement.normalized()
+	actor_steps[id]=fmod(float(actor_steps.get(id,0.0))+movement.length()/stride,4.0)
 
-func person(p: Vector2, coat: Color, is_hero: bool, straw: bool=false) -> void:
-	var x:=roundf(p.x)
-	var y:=roundf(p.y)
-	var step:=0 if not is_hero or not walking else roundi(sin(anim*17)*2)
-	draw_set_transform(Vector2(x,y),0,Vector2(1,0.35))
-	draw_circle(Vector2(0,-1),10,Color("#43544370"))
+func draw_actor(id:String,p:Vector2) -> void:
+	var feet:=p.round()
+	var child_:bool=id=="daughter"
+	draw_set_transform(feet,0,Vector2(1,0.28))
+	draw_circle(Vector2.ZERO,13 if child_ else 16,Color("#42534366"))
 	draw_set_transform(Vector2.ZERO)
-	var side:=heading if is_hero else -1
-	draw_set_transform(Vector2(x,y),0,Vector2(side,1))
-	block(-6,-9,5,8+step,"434a42")
-	block(2,-9,5,8-step,"4d554b")
-	block(-7,-2+step,7,2,"323d37")
-	block(2,-2-step,7,2,"323d37")
-	block(-7,-19,14,11,"3c4b41")
-	draw_rect(Rect2(-6,-20,11,11),coat)
-	draw_rect(Rect2(-8,-17,5,7),coat.lightened(0.16))
-	draw_rect(Rect2(4,-17,4,7),coat.darkened(0.15))
-	block(-8,-11,4,3,"d6a36e")
-	block(6,-11,3,3,"e6bc88")
-	block(-6,-9,13,3,"686449")
-	block(-2,-20,6,2,"ebd7aa")
-	block(0,-18,2,3,"c2ad83")
-	block(-5,-30,11,10,"493e34")
-	block(-3,-28,10,8,"dfb183")
-	block(-2,-27,8,5,"f0c899")
-	block(4,-26,2,2,"473d32")
-	block(-5,-31,11,4,"373d32")
-	block(-6,-29,4,6,"434438")
-	block(-5,-32,7,2,"696149")
-	block(-4,-34,5,3,"4f4c3c")
-	if straw:
-		block(-10,-29,21,3,"8d6a3d")
-		block(-8,-31,18,3,"ccb16d")
-		block(-5,-33,12,3,"e6ca82")
-		block(-1,-35,5,3,"ecda99")
-	if is_hero:
-		block(-5,-30,9,2,"67877e")
-		block(-5,-12,11,2,"ac7756")
-		block(-8,-12,5,6,"ad8350")
-		block(-7,-12,4,2,"dbc38c")
+	var step:=0 if paused else int(actor_steps.get(id,0.0))
+	var pose:Dictionary=actor_art.frame(id,actor_headings.get(id,Vector2.DOWN),step)
+	var flip:float=-1.0 if pose.flip else 1.0
+	draw_set_transform(feet,0,Vector2(flip,1))
+	draw_texture_rect(pose.texture,Rect2(-PixelActor.ANCHOR*PixelActor.PIXEL,Vector2(PixelActor.CELL)*PixelActor.PIXEL),false)
 	draw_set_transform(Vector2.ZERO)
 
 func plant(i: int) -> void:
@@ -597,10 +577,9 @@ func _draw() -> void:
 	actors.sort_custom(func(a,b): return a.p.y<b.p.y)
 	for a in actors:
 		match a.id:
-			"daughter": child(a.p)
 			"chest": chest(a.p)
 			"stall": market_stall()
-			_: person(a.p,Color("#507c77") if a.id=="hero" else BARNS[a.id],a.id=="hero",a.id=="fisher")
+			_: draw_actor(a.id,a.p)
 	if swing>0:
 		var tip:=hero+Vector2(heading*(11+sin(swing*10)*6),-swing*65)
 		if swing_tool=="can":
@@ -615,7 +594,7 @@ func _draw() -> void:
 	if farm.s.minutes>960:
 		var dusk:=clampf((float(farm.s.minutes)-960)/300,0,1)
 		draw_rect(Rect2(0,0,960,540),Color(0.14,0.19,0.31,dusk*0.53))
-		var lamps:Dictionary={"farm":[Vector2(228,177)],"market":[Vector2(550,163),Vector2(851,162)],"house":[Vector2(696,172)],"marsh":[]}
+		var lamps:Dictionary={"farm":[Vector2(228,177)],"market":[Vector2(550,163),Vector2(851,162)],"house":[Vector2(660,233)],"marsh":[]}
 		for light:Vector2 in lamps[farm.s.zone]:
 			draw_circle(light,12,Color(0.97,0.72,0.33,dusk*0.13))
 			draw_circle(light,6,Color(0.99,0.79,0.44,dusk*0.26))

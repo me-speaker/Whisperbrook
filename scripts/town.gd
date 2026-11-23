@@ -26,6 +26,7 @@ var toast:Label
 var marker:Label
 var build_button:Button
 var popup:ColorRect
+var agreement_notice:ColorRect
 var content:VBoxContainer
 var sheet_title:Label
 var scroll:ScrollContainer
@@ -248,7 +249,7 @@ func _process(dt: float) -> void:
 		marker.text="E  "+map.caption(map.closest)
 		if map.nearby.size()>1: marker.text+="　Tab 切换"
 		marker.reset_size()
-		marker.position=map.hero-Vector2(marker.size.x/2,64)
+		marker.position=map.hero-Vector2(marker.size.x/2,map.actor_art.height_of("hero")+marker.size.y+8)
 	if notice_time>0:
 		notice_time-=dt
 		if notice_time<=0: toast.hide()
@@ -259,6 +260,45 @@ func notify(message:String, duration:=5.0) -> void:
 	toast.visible=true
 	notice_time=duration
 
+func dismiss_agreement_notice() -> void:
+	if not is_instance_valid(agreement_notice): return
+	hud.remove_child(agreement_notice)
+	agreement_notice.queue_free()
+	agreement_notice=null
+
+func show_agreement_notice(title:String,details:String) -> void:
+	dismiss_agreement_notice()
+	agreement_notice=ColorRect.new()
+	agreement_notice.color=Color("#16272070")
+	hud.add_child(agreement_notice)
+	agreement_notice.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var center:=CenterContainer.new()
+	agreement_notice.add_child(center)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var paper:=PanelContainer.new()
+	paper.custom_minimum_size.x=390
+	var panel_style:=plate(CREAM,Color("#a68b5b"),8,22)
+	panel_style.content_margin_top=18
+	panel_style.content_margin_bottom=18
+	panel_style.shadow_color=Color("#1d2c2455")
+	panel_style.shadow_size=10
+	paper.add_theme_stylebox_override("panel",panel_style)
+	center.add_child(paper)
+	var col:=VBoxContainer.new()
+	col.add_theme_constant_override("separation",13)
+	paper.add_child(col)
+	col.add_child(lab(title,24,INK,true))
+	var description:=lab(details,16)
+	description.custom_minimum_size.x=346
+	description.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	col.add_child(description)
+	var confirm:=btn("知道了",dismiss_agreement_notice,true)
+	confirm.size_flags_horizontal=Control.SIZE_SHRINK_END
+	confirm.focus_mode=Control.FOCUS_ALL
+	col.add_child(confirm)
+	confirm.grab_focus()
+	sfx.note(660,0.24,true)
+
 func persist() -> void:
 	farm.s.location=[map.hero.x,map.hero.y]
 	if not farm.save_to(save_path): notify("存档写入失败，请检查本机存储。",12)
@@ -268,6 +308,9 @@ func _notification(what: int) -> void:
 		persist()
 
 func _unhandled_input(event:InputEvent) -> void:
+	if is_instance_valid(agreement_notice):
+		if event is InputEventKey and event.pressed and event.keycode==KEY_ESCAPE: dismiss_agreement_notice()
+		return
 	if map.casting:
 		if event is InputEventKey and event.pressed and not event.echo:
 			if event.keycode==KEY_ESCAPE: finish_fishing(false)
@@ -304,6 +347,7 @@ func _unhandled_input(event:InputEvent) -> void:
 
 func close_sheet() -> void:
 	epoch+=1
+	dismiss_agreement_notice()
 	if is_instance_valid(popup):
 		hud.remove_child(popup)
 		popup.queue_free()
@@ -637,7 +681,7 @@ func rule_preview(raw:Dictionary) -> void:
 		clerk_thread.clear()
 		persist()
 		book()
-		para(msg),true)
+		show_agreement_notice("托运约定已登记",farm.describe(r)+"。\n"+msg),true)
 	action("再想想",book)
 
 func manual_rule() -> void:
@@ -670,7 +714,11 @@ func appointment_card(id:String) -> void:
 				var reason:String=farm.answer_visit(v,consent)
 				persist()
 				npc_page(id)
-				if reason!="": para(reason),consent)
+				if reason!="": para(reason)
+				elif consent:
+					var time:="第 %d 日 %02d:%02d"%[v.day,int(v.minute)/60,int(v.minute)%60]
+					var details:="%s · %s\n%s · %s"%[time,farm.VENUES[v.venue],v.title,farm.visit_party(v)]
+					show_agreement_notice("邀约已确认",details),consent)
 	elif v.state=="候你":
 		var at_venue:bool=map.positions.has(id) and map.positions[id].distance_to(map.npc_dest(id))<4
 		for person in [v.host]+farm.visit_companions(v):
@@ -725,7 +773,7 @@ func npc_page(id:String) -> void:
 					farm.log_line("陆木匠答应收修船的木料，船修好便停。")
 					persist()
 					npc_page(id)
-					para("「成。我收木料，你在托运簿上记下要送几份就好。」"))
+					show_wood_agreement())
 			elif farm.s.boat_agreed and farm.s.boat<8: action("约好收料了，去写托运单",book)
 		"fisher":
 			para("柳下渡口　·　"+ferry_line())
@@ -768,7 +816,8 @@ func chat(id:String, words:String) -> void:
 	if not farm.s.talk.has(id): farm.s.talk[id]=[]
 	farm.s.talk[id].append({"player":words,"reply":answer.line.strip_edges().left(300),"day":farm.s.day,"minute":farm.s.minutes})
 	if farm.s.talk[id].size()>12: farm.s.talk[id].pop_front()
-	if id=="carpenter" and answer.get("accept_wood",false)==true and farm.s.boat<8 and not farm.s.boat_agreed:
+	var new_wood_agreement:bool=id=="carpenter" and answer.get("accept_wood",false)==true and farm.s.boat<8 and not farm.s.boat_agreed
+	if new_wood_agreement:
 		farm.s.boat_agreed=true
 		farm.log_line("陆木匠在交谈中同意收料。")
 	farm.later(8)
@@ -776,6 +825,10 @@ func chat(id:String, words:String) -> void:
 	npc_page(id)
 	if answer.get("event_candidate",false)==true and farm.pending_visit(id).is_empty():
 		await review_invitation(id,false)
+	if new_wood_agreement and page=="npc" and npc==id: show_wood_agreement()
+
+func show_wood_agreement() -> void:
+	show_agreement_notice("工坊收料已说定","陆木匠同意收修船的木料，船修好便停。\n每次要送几份，可在托运簿里另行登记。")
 
 func review_invitation(id:String,manual:=true) -> void:
 	if ai.busy:

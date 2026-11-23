@@ -49,13 +49,23 @@ func run() -> void:
 	check(t.ai.calls==[["fisher",Protocol.SOCIAL_TOOL],["clerk",Protocol.EVENT_TOOL]],"NPC suggestion goes through independent engine role")
 	check(f.pending_visit("fisher").title==spec.title and f.pending_visit("fisher").state=="待答","plain speech becomes an unaccepted engine proposal")
 	check(button(t,"应下这场约"),"accept from conversation")
+	check(is_instance_valid(t.agreement_notice),"accepted invitation shows a confirmation popup")
+	if "--capture" in OS.get_cmdline_user_args():
+		await process_frame
+		await RenderingServer.frame_post_draw
+		root.get_texture().get_image().save_png(OS.get_environment("TEMP").path_join("liucha-agreement.png"))
+	var escape:=InputEventKey.new()
+	escape.keycode=KEY_ESCAPE
+	escape.pressed=true
+	root.push_input(escape,true)
+	check(not is_instance_valid(t.agreement_notice) and t.page=="npc","Escape dismisses only the confirmation")
 	t.close_sheet()
 	f.save_to(path)
 	var loaded=Farm.new()
 	check(loaded.restore(path) and loaded.pending_visit("fisher").state=="已约","appointment survives reload")
 	f.night()
 	f.later(30)
-	t.map.travel("market",Vector2(722,345))
+	t.map.travel("market",Vector2(684,353))
 	await process_frame
 	await process_frame
 	check(f.meeting_for("daughter").title==spec.title and t.map.positions.has("daughter"),"daughter joins at scheduled venue")
@@ -63,6 +73,13 @@ func run() -> void:
 		t.toast.hide()
 		await RenderingServer.frame_post_draw
 		root.get_texture().get_image().save_png(OS.get_environment("TEMP").path_join("liucha-family.png"))
+		t.map.travel("house",Vector2(350,275))
+		await process_frame
+		await RenderingServer.frame_post_draw
+		root.get_texture().get_image().save_png(OS.get_environment("TEMP").path_join("liucha-room-scale.png"))
+		t.map.travel("market",Vector2(684,353))
+		await process_frame
+		await process_frame
 	t.npc_page("fisher")
 	check(button(t,"坐下一起吃") and t.page=="meeting","attend family meal at dock")
 	check(f.s.visits[0].state=="赴约" and f.s.friendship.daughter==1 and not f.attend_visit(f.s.visits[0]),"attendance settles once")
