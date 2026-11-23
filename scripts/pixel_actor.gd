@@ -64,10 +64,10 @@ var frames:Dictionary={}
 func height_of(id:String) -> float:
 	return CAST[id][4]*PIXEL
 
-func frame(id:String,heading:Vector2,step:int) -> Dictionary:
+func frame(id:String,heading:Vector2,step:int,activity:="",gesture:=0) -> Dictionary:
 	var direction:="side" if absf(heading.x)>absf(heading.y) else ("back" if heading.y<0 else "front")
-	var key:="%s:%s:%d"%[id,direction,step]
-	if not frames.has(key): frames[key]=paint(id,direction,step)
+	var key:="%s:%s:%d:%s:%d"%[id,direction,step,activity,gesture]
+	if not frames.has(key): frames[key]=paint(id,direction,step,activity,gesture)
 	return {"texture":frames[key],"flip":direction=="side" and heading.x<0}
 
 func fill(image:Image,x:int,y:int,w:int,h:int,ink:Color) -> void:
@@ -79,7 +79,7 @@ func stamp(image:Image,rows:Array,x:int,y:int,palette:Dictionary) -> void:
 			var ink:String=rows[row][col]
 			if ink!=" ": image.set_pixel(x+col,y+row,palette[ink])
 
-func paint(id:String,direction:String,step:int) -> ImageTexture:
+func paint(id:String,direction:String,step:int,activity:String,gesture:int) -> ImageTexture:
 	var style:Array=CAST[id]
 	var body_y:int=30-style[4]
 	var front:=direction=="front"
@@ -109,6 +109,9 @@ func paint(id:String,direction:String,step:int) -> ImageTexture:
 	for arm in [0,1]:
 		var x:=7 if arm==0 else 19
 		var swing:=stride if arm==0 else -stride
+		if activity!="" and arm==1:
+			x+=2
+			swing=-gesture*2
 		var sleeve_y:=jacket_y+3+swing
 		fill(picture,x,sleeve_y,3,6,Color(style[2]))
 		fill(picture,x+(1 if arm==0 else 0),sleeve_y,2,4,Color(style[0]))

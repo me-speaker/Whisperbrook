@@ -1,6 +1,7 @@
 extends Node2D
 
 const PixelActor=preload("res://scripts/pixel_actor.gd")
+const DailyPlan=preload("res://scripts/daily_plan.gd")
 signal arrived(key: String)
 signal day_ended
 const ZONE_NAMES={"farm":"春畦小院","market":"柳汊镇街","marsh":"芦湾浅滩","house":"姨婆家"}
@@ -18,7 +19,7 @@ const WALKWAYS={
 }
 const FIXTURES={
 	"farm":[Rect2(493,186,40,28)],
-	"market":[Rect2(211,265,79,19),Rect2(311,271,29,12)],
+	"market":[Rect2(211,265,79,19),Rect2(311,271,29,12),Rect2(831,255,47,14),Rect2(586,235,28,12)],
 	"marsh":[Rect2(322,205,28,16)],
 	"house":[Rect2(349,215,58,28),Rect2(216,337,68,49),Rect2(284,353,31,26)]
 }
@@ -31,6 +32,7 @@ const HOUSE_PROPS={
 const NAMES = {"home":"回屋歇息","box":"出货箱","shop":"阿禾的小铺","wood":"拾木料","dock":"旧渡口","carpenter":"陆木匠","fisher":"周叔","well":"井边汲水","angler":"抛竿","greens_a":"采马兰头","greens_b":"采马兰头"}
 const RESIDENTS=["carpenter","shop","fisher","daughter"]
 const MEETING_SPOTS={"dock":Vector2(724,353),"square":Vector2(387,306),"shed":Vector2(841,242)}
+const PLAY_SPOTS=[Vector2(789,337),Vector2(729,321),Vector2(696,341),Vector2(706,366)]
 var farm
 var hero:=Vector2(280,252)
 var dest:=hero
@@ -47,6 +49,10 @@ var positions: Dictionary={}
 var actor_art:=PixelActor.new()
 var actor_headings:Dictionary={}
 var actor_steps:Dictionary={}
+var actor_moving:Dictionary={}
+var actor_routes:Dictionary={}
+var actor_goals:Dictionary={}
+var talking:Array=[]
 var font: Font
 var placing:=""
 var backdrop:=Sprite2D.new()
@@ -79,6 +85,10 @@ func travel(zone:String,spawn:Vector2) -> void:
 	positions.clear()
 	actor_headings.clear()
 	actor_steps.clear()
+	actor_moving.clear()
+	actor_routes.clear()
+	actor_goals.clear()
+	talking.clear()
 	if zone=="market":
 		for id in RESIDENTS: positions[id]=npc_dest(id)
 	set_placement("")
@@ -258,22 +268,48 @@ func cycle_focus() -> void:
 func npc_dest(id: String) -> Vector2:
 	var visit:Dictionary=farm.meeting_for(id)
 	if not visit.is_empty(): return MEETING_SPOTS[visit.venue]+(Vector2(42,7) if id!=visit.host else Vector2.ZERO)
-	var noon_: bool=farm.s.minutes>=720
-	var late_: bool=farm.s.minutes>=960
-	match id:
-		"daughter": return Vector2(764,366) if not noon_ else (Vector2(526,252) if not late_ else Vector2(688,330))
-		"carpenter": return Vector2(823,227) if late_ else (Vector2(805,348) if noon_ else Vector2(841,254))
-		"fisher": return Vector2(720,360) if not (farm.s.day%2==0 and noon_) else Vector2(638,313)
-	return Vector2(570,217) if not late_ else Vector2(562,240)
+	match resident_job(id):
+		"play": return PLAY_SPOTS[(int(farm.s.minutes)/10)%PLAY_SPOTS.size()]
+		"visit_shop": return Vector2(526,247)
+		"inspect": return Vector2(811,347)
+		"plane": return Vector2(813,251)
+		"rope": return Vector2(753,360)
+		"market": return Vector2(638,313)
+		"stock": return Vector2(567,232)
+	return Vector2(562,240)
+
+func resident_job(id:String) -> String:
+	var jobs:Array=farm.today_plan().residents.get(id,DailyPlan.DEFAULT_JOBS[id])
+	return DailyPlan.active(jobs,int(farm.s.minutes))
+
+func resident_activity(id:String) -> String:
+	if actor_moving.get(id,false) or id in talking or not farm.meeting_for(id).is_empty():
+		return ""
+	if positions[id].distance_to(npc_dest(id))>2: return ""
+	var skill:=resident_job(id)
+	return skill if skill in ["plane","inspect","rope","play","stock"] else ""
+
+func tick_resident(id:String,dt:float) -> void:
+	var before:Vector2=positions[id]
+	var goal_point:=area(npc_dest(id))
+	if actor_goals.get(id)!=goal_point:
+		actor_goals[id]=goal_point
+		actor_routes[id]=path_to(before,goal_point)
+	var path:PackedVector2Array=actor_routes.get(id,PackedVector2Array())
+	if not paused and not path.is_empty() and (id not in talking or not farm.meeting_for(id).is_empty()):
+		positions[id]=before.move_toward(path[0],dt*42)
+		if positions[id].distance_squared_to(path[0])<0.01:
+			path.remove_at(0)
+			actor_routes[id]=path
+	actor_moving[id]=positions[id].distance_squared_to(before)>0.0001
+	update_actor_motion(id,positions[id]-before,5.0)
 
 func _process(dt: float) -> void:
 	if farm==null: return
 	anim+=dt
 	swing=maxf(0,swing-dt)
 	for id in positions:
-		var before:Vector2=positions[id]
-		if not paused: positions[id]=before.move_toward(npc_dest(id),dt*42)
-		update_actor_motion(id,positions[id]-before,5.0)
+		tick_resident(id,dt)
 	update_spots()
 	walking=false
 	if not paused:
@@ -411,11 +447,53 @@ func draw_actor(id:String,p:Vector2) -> void:
 	draw_circle(Vector2.ZERO,13 if child_ else 16,Color("#42534366"))
 	draw_set_transform(Vector2.ZERO)
 	var step:=0 if paused else int(actor_steps.get(id,0.0))
-	var pose:Dictionary=actor_art.frame(id,actor_headings.get(id,Vector2.DOWN),step)
+	var direction:Vector2=actor_headings.get(id,Vector2.DOWN)
+	var activity:="" if id=="hero" or paused else resident_activity(id)
+	var gesture:=int(anim*5+id.length())%4 if activity!="" else 0
+	if activity in ["plane","inspect","rope","stock"]: direction=Vector2.RIGHT
+	if activity=="play": feet.y-=4 if gesture in [1,2] else 0
+	if id in talking:
+		var other:String=talking[1] if id==talking[0] else talking[0]
+		direction=positions[other]-p
+	var pose:Dictionary=actor_art.frame(id,direction,step,activity,gesture)
 	var flip:float=-1.0 if pose.flip else 1.0
 	draw_set_transform(feet,0,Vector2(flip,1))
 	draw_texture_rect(pose.texture,Rect2(-PixelActor.ANCHOR*PixelActor.PIXEL,Vector2(PixelActor.CELL)*PixelActor.PIXEL),false)
 	draw_set_transform(Vector2.ZERO)
+	draw_activity(p.round(),activity,gesture)
+
+func draw_activity(p:Vector2,activity:String,gesture:int) -> void:
+	var grip:=p+Vector2(22,-12-gesture*4)
+	match activity:
+		"plane":
+			draw_line(grip,Vector2(p.x+32+gesture*5,p.y),Color("#bf9461"),3)
+			for chip in 3:
+				block(p.x+30+gesture*6+chip*3,p.y-4-chip*3,3,2,"eed19a")
+		"inspect":
+			draw_line(grip,p+Vector2(42,3),Color("#d2a77a"),3)
+			draw_line(p+Vector2(24,3),p+Vector2(53,4),Color("#9f7750"),4)
+		"rope":
+			draw_line(grip, p+Vector2(26+gesture*3,21),Color("#c7aa76"),2)
+			for ring in 3:
+				draw_set_transform(p+Vector2(27+gesture*3,22),0,Vector2(1,0.55))
+				draw_arc(Vector2.ZERO,4+ring*3,0,TAU,14,Color("#d2b179"),1.7)
+				draw_set_transform(Vector2.ZERO)
+		"stock":
+			block(grip.x-2,grip.y-1,6,4,"dfad74")
+		"play":
+			if gesture==2: block(p.x+13,p.y+2,4,3,"e9d49e")
+
+func draw_workbench() -> void:
+	block(831,255,47,6,"78553d")
+	block(835,260,5,9,"6a503c")
+	block(869,259,5,9,"6a503c")
+	block(835,251,38,5,"c3985e")
+
+func draw_produce_crate() -> void:
+	block(586,235,28,12,"896744")
+	block(587,235,26,2,"c49e66")
+	for leaf in 5:
+		block(588+leaf*5,232+(leaf%2)*2,4,4,"93a769")
 
 func plant(i: int) -> void:
 	var p:=bed(i)
@@ -573,12 +651,17 @@ func _draw() -> void:
 	if farm.s.zone=="farm":
 		if farm.s.legacy_box: actors.append({"id":"chest","p":LOCATIONS.farm.box})
 		for site in farm.s.chests: actors.append({"id":"chest","p":site_position(site)})
-	if farm.s.zone=="market": actors.append({"id":"stall","p":LOCATIONS.market.board})
+	if farm.s.zone=="market":
+		actors.append({"id":"stall","p":LOCATIONS.market.board})
+		actors.append({"id":"workbench","p":Vector2(855,269)})
+		actors.append({"id":"produce_crate","p":Vector2(601,247)})
 	actors.sort_custom(func(a,b): return a.p.y<b.p.y)
 	for a in actors:
 		match a.id:
 			"chest": chest(a.p)
 			"stall": market_stall()
+			"workbench": draw_workbench()
+			"produce_crate": draw_produce_crate()
 			_: draw_actor(a.id,a.p)
 	if swing>0:
 		var tip:=hero+Vector2(heading*(11+sin(swing*10)*6),-swing*65)

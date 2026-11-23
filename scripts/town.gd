@@ -4,6 +4,7 @@ const Farm = preload("res://scripts/farm.gd")
 const Map = preload("res://scripts/riverbank.gd")
 const Courier = preload("res://scripts/courier.gd")
 const Sounds = preload("res://scripts/sounds.gd")
+const DailyManager = preload("res://scripts/daily_manager.gd")
 const INK:=Color("#274136")
 const CREAM:=Color("#f5ecd5")
 const KIT={"hand":"空手","hoe":"短锄","seed":"种袋","can":"水壶","rod":"竹竿"}
@@ -15,6 +16,7 @@ var farm=Farm.new()
 var map=Map.new()
 var ai=Courier.new()
 var sfx=Sounds.new()
+var daily:=DailyManager.new()
 var hud:=Control.new()
 var title_font:=SystemFont.new()
 var ui_font:=SystemFont.new()
@@ -48,7 +50,8 @@ func _ready() -> void:
 	map.farm=farm
 	add_child(map)
 	map.font=ui_font
-	map.arrived.connect(interact)
+	map.arrived.connect(func(id):
+		if not daily.arrived(id): interact(id))
 	map.day_ended.connect(sleep_night)
 	add_child(ai)
 	add_child(sfx)
@@ -59,6 +62,8 @@ func _ready() -> void:
 	hud.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	hud.add_theme_font_override("font",ui_font)
 	make_hud()
+	daily.game=self
+	add_child(daily)
 	update_hud()
 	if not loaded: notify("短锄按 2，选一格草地开畦。背篓里有种子和两份搭箱的木料。",12)
 
@@ -202,6 +207,7 @@ func make_hud() -> void:
 	r.add_child(hint)
 	build_button=btn("营造",construction)
 	r.add_child(build_button)
+	r.add_child(btn("日程",daily.page))
 	r.add_child(btn("行囊",bag_page))
 	toast=lab("",15,CREAM)
 	toast.add_theme_stylebox_override("normal",plate(Color("#35493df0"),Color("#c6ba8c"),4,13))
@@ -230,6 +236,7 @@ func update_hud() -> void:
 func _process(dt: float) -> void:
 	if not is_instance_valid(clock_label): return
 	update_hud()
+	daily.tick(dt)
 	if map.casting:
 		fishing_time+=dt
 		if not map.bite and fishing_time>=bite_at:
@@ -250,6 +257,8 @@ func _process(dt: float) -> void:
 		if map.nearby.size()>1: marker.text+="　Tab 切换"
 		marker.reset_size()
 		marker.position=map.hero-Vector2(marker.size.x/2,map.actor_art.height_of("hero")+marker.size.y+8)
+		if daily.speech.visible and marker.get_rect().intersects(daily.speech.get_rect()):
+			marker.position=map.hero+Vector2(-marker.size.x/2,12)
 	if notice_time>0:
 		notice_time-=dt
 		if notice_time<=0: toast.hide()
@@ -319,11 +328,15 @@ func _unhandled_input(event:InputEvent) -> void:
 			finish_fishing(map.bite)
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode==KEY_ESCAPE and not daily.player_job.is_empty():
+			daily.stop_player("日程已暂停，可从日程簿继续。")
+			return
 		if event.keycode==KEY_ESCAPE:
 			if is_instance_valid(popup): close_sheet()
 			elif map.placing!="": map.set_placement("")
 			return
 		if is_instance_valid(popup): return
+		daily.stop_player("日程已暂停，可从日程簿继续。")
 		if event.physical_keycode>=KEY_1 and event.physical_keycode<=KEY_5:
 			equip(KIT.keys()[event.physical_keycode-KEY_1])
 			return
@@ -338,8 +351,10 @@ func _unhandled_input(event:InputEvent) -> void:
 			KEY_B: bag_page()
 			KEY_J: book()
 	if not is_instance_valid(popup) and event is InputEventMouseButton and event.pressed and event.button_index==MOUSE_BUTTON_LEFT:
+		daily.stop_player("日程已暂停，可从日程簿继续。")
 		map.point(event.position)
 	if not is_instance_valid(popup) and event is InputEventMouseButton and event.pressed and event.button_index==MOUSE_BUTTON_RIGHT:
+		daily.stop_player("日程已暂停，可从日程簿继续。")
 		map.target=""
 		map.dest=map.area(event.position)
 		map.goal=Vector2.INF
@@ -567,6 +582,7 @@ func home() -> void:
 	action("翻看这几天的账",history_page)
 
 func sleep_night() -> void:
+	daily.stop_player("")
 	var previous:bool=farm.s.ferry
 	var receipt:String=farm.night()
 	map.clock=0

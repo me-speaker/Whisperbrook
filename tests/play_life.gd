@@ -63,6 +63,7 @@ func tour() -> void:
 	for i in 6: inherited.s.plots.append({"site":inherited.LEGACY_START[i],"item":"bean" if i<3 else "","age":2 if i<3 else 0,"wet":false})
 	inherited.save_to(tmp)
 	town=Town.new()
+	town.daily.ambient_enabled=false
 	town.save_path=tmp
 	root.add_child(town)
 	await process_frame

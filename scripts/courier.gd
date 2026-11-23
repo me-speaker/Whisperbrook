@@ -4,6 +4,9 @@ const Profiles=preload("res://scripts/model_profiles.gd")
 const Protocol=preload("res://scripts/model_protocol.gd")
 var profiles=Profiles.new()
 var busy:=false
+var timeout_seconds:=90.0
+const DAILY=preload("res://scripts/daily_plan.gd")
+const SOULS={"shop":"阿禾经营小铺，爽朗，关心供货是否稳定。","carpenter":"陆木匠，惜材，话少，宁肯慢慢修也要船能经风雨。你可自行决定是否愿收修船的木料。","fisher":"周叔，风趣，重视同女儿阿菱吃早饭，对天天开渡有保留。","daughter":"阿菱是船家周叔的女儿。喜欢观察浮子和水鸟，有自己的好奇心。用孩子的口吻说话，不替爹作决定。"}
 
 func request(instruction:String, context:Dictionary, spoken:bool, role:String) -> Dictionary:
 	var p:Dictionary=profiles.profile(role)
@@ -29,7 +32,7 @@ func send(p:Dictionary,key:String,instruction:String,context:Dictionary,spoken:b
 	var http:=HTTPRequest.new()
 	http.max_redirects=0
 	http.body_size_limit=2097152
-	http.timeout=90
+	http.timeout=timeout_seconds
 	add_child(http)
 	var payload:=Protocol.payload(p,entry,instruction,context,spoken)
 	var err:=http.request(p.endpoint,Protocol.headers(p,entry,key),HTTPClient.METHOD_POST,JSON.stringify(payload))
@@ -53,8 +56,7 @@ func clerk(farm, words: String) -> Dictionary:
 	return await request(prompt,{"request":words,"rules":farm.s.rules,"workshop_accepts":farm.s.boat_agreed,"boat_progress":farm.s.boat,"box":farm.s.box,"items":farm.ITEMS},false,"clerk")
 
 func speak(farm, person: String, words: String) -> Dictionary:
-	var souls={"shop":"阿禾经营小铺，爽朗，关心供货是否稳定。","carpenter":"陆木匠，惜材，话少，宁肯慢慢修也要船能经风雨。你可自行决定是否愿收修船的木料。","fisher":"周叔，风趣，重视同女儿阿菱吃早饭，对天天开渡有保留。","daughter":"阿菱是船家周叔的女儿。喜欢观察浮子和水鸟，有自己的好奇心。用孩子的口吻说话，不替爹作决定。"}
-	var prompt="你是江南水乡柳汊的居民。"+souls[person]+" 用一至两句有生活气息的中文直接回应玩家刚说的话。只根据可见事实，未发生的事不要说已经办成。只写原话，不加旁白或人物名。"
+	var prompt="你是江南水乡柳汊的居民。"+SOULS[person]+" 用一至两句有生活气息的中文直接回应玩家刚说的话。只根据可见事实，未发生的事不要说已经办成。只写原话，不加旁白或人物名。"
 	if person=="carpenter": prompt+=" 仅当你与玩家确实达成收木料的约定时，另填 accept_wood 为 true。"
 	prompt+=" 用 JSON 返回，台词放在 line。你可以用自己的话主动邀请玩家，也可以拒绝。发出新邀约或补充约见细节时填 event_candidate 为 true；闲聊、泛泛客套或复述已登记的约定时填 false。只表达你愿意做的事。"
 	var meetings:Array=[]
@@ -74,3 +76,25 @@ func interpret_event(farm, host:String) -> Dictionary:
 		"request":"核对这段对话里最新一份有效邀约。"
 	}
 	return await request(prompt,context,false,"clerk")
+
+func plan_day(farm, goal:String, player:bool) -> Dictionary:
+	var skills:Dictionary={"player":DAILY.PLAYER_JOBS} if player else DAILY.NPC_JOBS
+	var prompt="你为柳汊排一日日程。仅使用 skills 里的角色编号及其技能编号。每人最多六项，按时间顺序，minute 为当天零点起的分钟，420到1199。"
+	prompt+=" 玩家日程从当前时刻起，一项只处理一个目标；若要照料多块田，需要重复相应技能。明确要求才排装箱。无法表达则给 question。居民计划贯穿今早七点到入夜，结合职业和实际情形，维持自己的营生，不替别人承诺。"
+	prompt+=" 返回 {plans:[{actor, jobs:[{skill,minute}]}]}。各角色使用自己那份技能列表。"
+	var facts:Dictionary={"reply_tool":Protocol.DAILY_TOOL,"request":goal,"skills":skills,
+		"day":farm.s.day,"minute":farm.s.minutes,"weather":farm.weather(farm.s.day),"boat":farm.s.boat}
+	if player:
+		facts["bag"]=farm.s.bag
+		facts["water"]=farm.s.water
+		facts["plots"]=farm.s.plots
+		facts["shipping_box"]=farm.s.legacy_box or not farm.s.chests.is_empty()
+	else: facts["recent_baseline"]=DAILY.DEFAULT_JOBS
+	return await request(prompt,facts,false,"clerk")
+
+func overheard(farm,first:String,second:String,activities:Array) -> Dictionary:
+	var prompt="为两位刚在镇街碰面的居民各写一句中文闲聊。opening 由第一位说，reply 由第二位回应，各最多24字。"
+	prompt+=" 结合他们现在做的事、天气或船的进度，口吻符合人物。只写自然的小对话，别替玩家作决定、发出邀约或宣称发生了新事件。返回 {opening,reply}。"
+	return await request(prompt,{"reply_tool":Protocol.BANTER_TOOL,"request":"两人碰面时会说什么？",
+		"residents":[SOULS[first],SOULS[second]],"activities":activities,
+		"weather":farm.weather(farm.s.day),"boat":farm.s.boat},false,first)

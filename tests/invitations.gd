@@ -35,6 +35,7 @@ func button(t,caption:String) -> bool:
 
 func run() -> void:
 	var t=Town.new()
+	t.daily.ambient_enabled=false
 	var path:="user://qa-meeting-%d.json"%Time.get_ticks_usec()
 	t.save_path=path
 	root.add_child(t)

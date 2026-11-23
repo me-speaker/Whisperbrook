@@ -43,6 +43,12 @@ func upgrade_household(data:Dictionary) -> void:
 	for i in data.cleared.size(): data.cleared[i]=int(data.cleared[i])
 	if not data.has("last_shipment"): data.last_shipment={}
 	if not data.has("visits"): data.visits=[]
+	if not data.has("daily_plan"): data.daily_plan={}
+
+func today_plan() -> Dictionary:
+	if s.daily_plan.get("day")!=s.day:
+		s.daily_plan={"day":s.day,"residents":{},"player":[]}
+	return s.daily_plan
 
 func pending_visit(host:String) -> Dictionary:
 	for v in s.visits:

@@ -6,6 +6,19 @@ const SOCIAL_SCHEMA={"type":"object","properties":{
 	"line":{"type":"string"},"accept_wood":{"type":"boolean"},"event_candidate":{"type":"boolean"}
 },"required":["line","event_candidate"]}
 const EVENT_TOOL="interpret_resident_event"
+const DAILY_TOOL="plan_daily_activities"
+const BANTER_TOOL="write_resident_exchange"
+const DAILY_SCHEMA={"type":"object","properties":{
+	"plans":{"type":"array","items":{"type":"object","properties":{
+		"actor":{"type":"string"},"jobs":{"type":"array","items":{"type":"object","properties":{
+			"minute":{"type":"integer"},"skill":{"type":"string"}
+		},"required":["minute","skill"]}}
+	},"required":["actor","jobs"]}},
+	"question":{"type":"string"}
+}}
+const BANTER_SCHEMA={"type":"object","properties":{
+	"opening":{"type":"string"},"reply":{"type":"string"}
+},"required":["opening","reply"]}
 const EVENT_SCHEMA={"type":"object","properties":{
 	"status":{"type":"string","enum":["schedule","clarify","no_event"]},
 	"question":{"type":"string"},
@@ -42,6 +55,12 @@ static func payload(p:Dictionary, entry:Dictionary, system:String, context:Dicti
 		EVENT_TOOL:
 			schema=EVENT_SCHEMA
 			description="提交引擎可执行的邀约，或说明还需核对什么。"
+		DAILY_TOOL:
+			schema=DAILY_SCHEMA
+			description="用已有技能规划角色日程。"
+		BANTER_TOOL:
+			schema=BANTER_SCHEMA
+			description="让两名相遇的居民各说一句。"
 	var words:String=facts.get("request",facts.get("player",""))
 	facts.erase("request")
 	facts.erase("player")

@@ -52,6 +52,7 @@ func place(kind:String,p:Vector2) -> void:
 func run() -> void:
 	tmp="user://qa-free-yard-%d.json"%Time.get_ticks_usec()
 	game=Town.new()
+	game.daily.ambient_enabled=false
 	game.save_path=tmp
 	root.add_child(game)
 	map=game.map
