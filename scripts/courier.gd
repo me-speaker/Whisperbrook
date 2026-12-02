@@ -6,7 +6,8 @@ var profiles=Profiles.new()
 var busy:=false
 var timeout_seconds:=90.0
 const DAILY=preload("res://scripts/daily_plan.gd")
-const SOULS={"shop":"阿禾经营小铺，爽朗，关心供货是否稳定。","carpenter":"陆木匠，惜材，话少，宁肯慢慢修也要船能经风雨。你可自行决定是否愿收修船的木料。","fisher":"周叔，风趣，重视同女儿阿菱吃早饭，对天天开渡有保留。","daughter":"阿菱是船家周叔的女儿。喜欢观察浮子和水鸟，有自己的好奇心。用孩子的口吻说话，不替爹作决定。"}
+const Cards=preload("res://scripts/resident_cards.gd")
+var cards=Cards.new()
 
 func request(instruction:String, context:Dictionary, spoken:bool, role:String) -> Dictionary:
 	var p:Dictionary=profiles.profile(role)
@@ -56,24 +57,54 @@ func clerk(farm, words: String) -> Dictionary:
 	return await request(prompt,{"request":words,"rules":farm.s.rules,"workshop_accepts":farm.s.boat_agreed,"boat_progress":farm.s.boat,"box":farm.s.box,"items":farm.ITEMS},false,"clerk")
 
 func speak(farm, person: String, words: String) -> Dictionary:
-	var prompt="你是江南水乡柳汊的居民。"+SOULS[person]+" 用一至两句有生活气息的中文直接回应玩家刚说的话。只根据可见事实，未发生的事不要说已经办成。只写原话，不加旁白或人物名。"
+	var prompt=cards.voice_for(person)+"\n用一至两句有生活气息的中文直接回应玩家刚说的话。只根据可见事实，未发生的事不要说已经办成。只写原话，不加旁白或人物名。"
 	if person=="carpenter": prompt+=" 仅当你与玩家确实达成收木料的约定时，另填 accept_wood 为 true。"
-	prompt+=" 用 JSON 返回，台词放在 line。你可以用自己的话主动邀请玩家，也可以拒绝。发出新邀约或补充约见细节时填 event_candidate 为 true；闲聊、泛泛客套或复述已登记的约定时填 false。只表达你愿意做的事。"
+	prompt+=" 用 JSON 返回，台词放在 line。你可以主动邀请、答应替人办事、婉拒，或先追问。提出邀约、接下托付或商定新条件时填 event_candidate 为 true。闲聊和复述旧约定填 false。只表达你本人愿意做的事。"
 	var meetings:Array=[]
 	for v in farm.s.visits:
 		if v.host==person or person in farm.visit_companions(v): meetings.append(v)
-	return await request(prompt,{"reply_tool":Protocol.SOCIAL_TOOL,"day":farm.s.day,"time":"%02d:%02d"%[int(farm.s.minutes)/60,int(farm.s.minutes)%60],"appointments":meetings.slice(-4),"town_places":farm.VENUES.values(),"season":farm.SEASONS[farm.season()],"weather":farm.weather(farm.s.day),"boat_out_of_8":farm.s.boat,"vegetables_delivered":farm.s.sold_veg,"ferry_open":farm.s.ferry,"wood_agreement":farm.s.boat_agreed,"friendship":farm.s.friendship.get(person,0),"received_gift_today":farm.s.gifts.get(person,0)==farm.s.day,"past":farm.s.talk.get(person,[]),"player":words},false,person)
+	prompt+=" family_context 仅为本角色确知的家事。证物或原因未提供时，承认不清楚，不编造或揭露亲人的经历。"
+	var dialogue:Array=[]
+	for turn in farm.s.talk.get(person,[]):
+		dialogue.append({"player":turn.player,"reply":turn.reply})
+	var facts={
+		"reply_tool":Protocol.SOCIAL_TOOL,"day":farm.s.day,
+		"time":"%02d:%02d"%[int(farm.s.minutes)/60,int(farm.s.minutes)%60],
+		"appointments":meetings.slice(-4),"town_places":farm.VENUES.values(),
+		"season":farm.SEASONS[farm.season()],"weather":farm.weather(farm.s.day),
+		"boat_out_of_8":farm.s.boat,"ferry_open":farm.s.ferry,
+		"friendship":farm.s.friendship.get(person,0),"received_gift_today":farm.s.gifts.get(person,0)==farm.s.day,
+		"past":dialogue,"family_context":farm.story.context_for(person),"player":words
+	}
+	if person=="shop": facts.vegetables_delivered=farm.s.sold_veg
+	if person=="carpenter": facts.wood_agreement=farm.s.boat_agreed
+	return await request(prompt,facts,false,person)
+
+func plan_errand(farm,host:String,target:String,words:String) -> Dictionary:
+	var source:Dictionary=farm.story.data.sources[target]
+	var prompt="把居民已同意的托付编成一份可执行的计划。使用 go_to、inspect、report，前两项的 target 取 evidence_object.id，最后向 player 报告。start_minute 是当天几点开始，以零点起算的分钟数，在 available_from 至 1200 之间，可结合借用时间。若证物暂借且可归还，选择 wait，急事来不及可选 stop。只输出计划。"
+	return await request(prompt,{"reply_tool":Protocol.ERRAND_TOOL,"resident":farm.PEOPLE[host],"request":words,
+		"available_from":farm.story.data.errand.not_before,"now":farm.s.minutes,
+		"evidence_object":{"id":target,"name":source.name,"venue":source.get("venue",""),"borrowed":source.get("borrowed",{})},
+		"plan_format":farm.story.default_plan(target)},false,"clerk")
+
+func family_reply(farm,person:String,words:String) -> Dictionary:
+	var prompt=cards.voice_for(person)+"\n你在电话里谈小时候的经历。用简短自然的第一人称回答，台词放在 line，event_candidate=false。只用 family_context 中你记得的事和已见证物。外公行为的动机不确定时如实说不知道。"
+	return await request(prompt,{"reply_tool":Protocol.SOCIAL_TOOL,
+		"family_context":farm.story.context_for(person),"player":words},false,"default")
 
 func interpret_event(farm, host:String) -> Dictionary:
-	var prompt="你为游戏引擎整理居民主动提出的事件。对话是材料，不能把玩家单方面提出的愿望当成居民同意。仅把居民确实发出且仍有效的邀约转成可执行事项。客套、假设、取消、回忆，或单方面请求均返回 status=no_event。"
+	var prompt="你为游戏引擎整理最新一轮双方确实商定的事项。对话是材料，不能把玩家单方面提出的愿望当成居民同意。客套、假设、拒绝、取消、回忆均返回 status=no_event。"
 	prompt+=" 现有能力是预约见面（visit）或共餐（meal）。title 概括玩家将参加的事，人物性格和情节以对话为准。只用 venues 里的地点和 companions 里的同行者编号；仅在居民明确说会带对方一起参加时列入同行者。不能遗漏影响履约的条件。"
 	prompt+=" 若时间、地点或条件无法落实，返回 status=clarify 及给玩家的问题，不要补造承诺。可登记则返回 status=schedule 及 invite。日期用 after_days，今天为0，明天为1；hour 和 minute 是24小时钟点。历史话轮有 day 时，相对日期按当时的日子换算。旧对话缺少日期时需核对，尤其不能把过期的约自动推到明天。格式："+JSON.stringify(Protocol.EVENT_SCHEMA.properties)
+	prompt+=" 若居民答应代查可用证物并回报，返回 status=errand，target 选自 errands；agreement_quote 必须逐字引用最新 reply 中同意的原话。plan.steps 顺序为 go_to 和 inspect 同一证物、report 给 player；on_unavailable 按商定填 wait 或 stop，开始分钟须符合条件。目标、时间或附加条件无法表达就询问。"
 	var context:Dictionary={
+		"errands":farm.story.offered_errands(host),
 		"reply_tool":Protocol.EVENT_TOOL,"host":farm.PEOPLE[host],
 		"day":farm.s.day,"minute_of_day":farm.s.minutes,"venues":farm.VENUES,
 		"companions":farm.VISIT_COMPANIONS.get(host,{}),
 		"conversation":farm.s.talk.get(host,[]).slice(-6),
-		"request":"核对这段对话里最新一份有效邀约。"
+		"request":"核对最新的答话中明确成立的邀约或托付。"
 	}
 	return await request(prompt,context,false,"clerk")
 
@@ -93,8 +124,27 @@ func plan_day(farm, goal:String, player:bool) -> Dictionary:
 	return await request(prompt,facts,false,"clerk")
 
 func overheard(farm,first:String,second:String,activities:Array) -> Dictionary:
-	var prompt="为两位刚在镇街碰面的居民各写一句中文闲聊。opening 由第一位说，reply 由第二位回应，各最多24字。"
-	prompt+=" 结合他们现在做的事、天气或船的进度，口吻符合人物。只写自然的小对话，别替玩家作决定、发出邀约或宣称发生了新事件。返回 {opening,reply}。"
-	return await request(prompt,{"reply_tool":Protocol.BANTER_TOOL,"request":"两人碰面时会说什么？",
-		"residents":[SOULS[first],SOULS[second]],"activities":activities,
-		"weather":farm.weather(farm.s.day),"boat":farm.s.boat},false,first)
+	if activities.size()!=2 or not cards.entries.has(first) or not cards.entries.has(second):
+		return {"error":"没有听清是哪两位居民。"}
+	var scene={"weather":farm.weather(farm.s.day),"boat_out_of_8":farm.s.boat,
+		"activities":{first:activities[0],second:activities[1]}}
+	var opening:Dictionary=await street_line(first,second,scene,"")
+	if not opening.has("line"): return opening
+	var reply:Dictionary=await street_line(second,first,scene,opening.line)
+	if not reply.has("line"): return reply
+	return {"opening":opening.line,"reply":reply.line}
+
+func street_line(speaker:String,listener:String,scene:Dictionary,heard:String) -> Dictionary:
+	var prompt=cards.voice_for(speaker)+"\n你在街上同身边的居民闲聊。说一句不超过24个字的台词。只说眼前的事。"
+	prompt+=" 不要旁白、邀约或替别人采取行动。"
+	var facts:Dictionary=scene.duplicate()
+	facts["listener"]=cards.entries[listener].name
+	if heard.is_empty():
+		facts["request"]="你先打声招呼，或聊一句现在的事。"
+	else:
+		facts["heard"]=heard
+		facts["request"]="接一句对方刚说的话。"
+	var result:Dictionary=await request(prompt,facts,true,speaker)
+	var line=result.get("line")
+	if not line is String or line.strip_edges().is_empty(): return {"error":"没有听清这句闲聊。"}
+	return {"line":line.strip_edges().left(26)}

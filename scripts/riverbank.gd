@@ -4,24 +4,27 @@ const PixelActor=preload("res://scripts/pixel_actor.gd")
 const DailyPlan=preload("res://scripts/daily_plan.gd")
 signal arrived(key: String)
 signal day_ended
-const ZONE_NAMES={"farm":"春畦小院","market":"柳汊镇街","marsh":"芦湾浅滩","house":"姨婆家"}
+const ZONE_NAMES={"farm":"祖宅小院","market":"柳汊镇街","marsh":"芦湾浅滩","house":"祖宅正屋","storage":"祖宅杂物间"}
 const LOCATIONS={
 	"farm":{"home":Vector2(235,210),"box":Vector2(325,220),"well":Vector2(515,224),"wood":Vector2(826,222),"east":Vector2(911,265)},
 	"market":{"west":Vector2(50,270),"east":Vector2(911,274),"dock":Vector2(778,379),"board":Vector2(325,282)},
 	"marsh":{"west":Vector2(50,270),"greens_a":Vector2(282,262),"greens_b":Vector2(542,305),"angler":Vector2(696,347)},
-	"house":{"outside":Vector2(478,428)}
+	"house":{"outside":Vector2(478,428),"storage_door":Vector2(484,222),"mother_phone":Vector2(550,271)},
+	"storage":{"storage_exit":Vector2(476,442)}
 }
 const WALKWAYS={
 	"farm":[Rect2(29,219,901,212),Rect2(190,194,128,58),Rect2(475,199,87,53)],
 	"market":[Rect2(40,242,884,139),Rect2(155,199,115,60),Rect2(473,183,138,81),Rect2(752,201,147,64)],
 	"marsh":[Rect2(38,232,595,94),Rect2(214,202,316,70),Rect2(510,262,218,74),Rect2(651,288,85,72),Rect2(85,308,533,41)],
-	"house":[Rect2(219,218,528,189),Rect2(447,392,63,53)]
+	"house":[Rect2(219,218,528,189),Rect2(447,392,63,53)],
+	"storage":[Rect2(195,211,565,216),Rect2(445,417,62,37)]
 }
 const FIXTURES={
 	"farm":[Rect2(493,186,40,28)],
 	"market":[Rect2(211,265,79,19),Rect2(311,271,29,12),Rect2(831,255,47,14),Rect2(586,235,28,12)],
 	"marsh":[Rect2(322,205,28,16)],
-	"house":[Rect2(349,215,58,28),Rect2(216,337,68,49),Rect2(284,353,31,26)]
+	"house":[Rect2(349,215,58,28),Rect2(216,337,68,49),Rect2(284,353,31,26)],
+	"storage":[Rect2(191,200,84,28)]
 }
 # World-space furniture ground contact and visible top, authored against the room art.
 const HOUSE_PROPS={
@@ -72,7 +75,7 @@ func flourish(tool:String) -> void:
 
 func travel(zone:String,spawn:Vector2) -> void:
 	farm.s.zone=zone
-	var files:Dictionary={"farm":"res://assets/homestead.png","market":"res://assets/village.png","marsh":"res://assets/reedbank.png","house":"res://assets/farmhouse_room.png"}
+	var files:Dictionary={"farm":"res://assets/art_v2/homestead.png","market":"res://assets/art_v2/village.png","marsh":"res://assets/art_v2/reedbank.png","house":"res://assets/art_v2/farmhouse_room.png","storage":"res://assets/art_v2/storage.png"}
 	backdrop.texture=load(files[zone])
 	backdrop.scale=Vector2(960,540)/backdrop.texture.get_size()
 	nav.region=Rect2i(0,0,96,54)
@@ -90,7 +93,8 @@ func travel(zone:String,spawn:Vector2) -> void:
 	actor_goals.clear()
 	talking.clear()
 	if zone=="market":
-		for id in RESIDENTS: positions[id]=npc_dest(id)
+		for id in RESIDENTS:
+			positions[id]=routine_destination(id) if farm.story.override_for(id)!=Vector2.INF else npc_dest(id)
 	set_placement("")
 
 func refresh_navigation() -> void:
@@ -140,6 +144,8 @@ func update_spots() -> void:
 	if placing!="reclaim":
 		spots.merge(LOCATIONS[farm.s.zone])
 		spots.merge(positions,true)
+		spots.merge(farm.story.spots(farm.s.zone))
+		if not farm.story.knows("player","note"): spots.erase("mother_phone")
 		if farm.s.zone=="house":
 			for id in HOUSE_PROPS: spots[id]=HOUSE_PROPS[id].floor.get_center()
 		if farm.s.zone=="marsh" and farm.s.tool=="rod": spots["bank"]=Vector2(351,347)
@@ -152,7 +158,7 @@ func update_spots() -> void:
 func _ready() -> void:
 	font=ThemeDB.fallback_font
 	backdrop.centered=false
-	backdrop.texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	backdrop.texture_filter=CanvasItem.TEXTURE_FILTER_NEAREST
 	backdrop.show_behind_parent=true
 	add_child(backdrop)
 	var zone:String=farm.s.zone if farm.s.zone in ZONE_NAMES else "farm"
@@ -268,6 +274,11 @@ func cycle_focus() -> void:
 func npc_dest(id: String) -> Vector2:
 	var visit:Dictionary=farm.meeting_for(id)
 	if not visit.is_empty(): return MEETING_SPOTS[visit.venue]+(Vector2(42,7) if id!=visit.host else Vector2.ZERO)
+	var errand:Vector2=farm.story.override_for(id)
+	if errand!=Vector2.INF: return errand
+	return routine_destination(id)
+
+func routine_destination(id:String) -> Vector2:
 	match resident_job(id):
 		"play": return PLAY_SPOTS[(int(farm.s.minutes)/10)%PLAY_SPOTS.size()]
 		"visit_shop": return Vector2(526,247)
@@ -283,7 +294,7 @@ func resident_job(id:String) -> String:
 	return DailyPlan.active(jobs,int(farm.s.minutes))
 
 func resident_activity(id:String) -> String:
-	if actor_moving.get(id,false) or id in talking or not farm.meeting_for(id).is_empty():
+	if actor_moving.get(id,false) or id in talking or not farm.meeting_for(id).is_empty() or farm.story.override_for(id)!=Vector2.INF:
 		return ""
 	if positions[id].distance_to(npc_dest(id))>2: return ""
 	var skill:=resident_job(id)
@@ -407,6 +418,11 @@ func point(at: Vector2) -> void:
 	route.clear()
 
 func caption(id: String) -> String:
+	if id.begins_with("story_"): return farm.story.data.sources[id.trim_prefix("story_")].name
+	match id:
+		"storage_door": return "进杂物间"
+		"storage_exit": return "回正屋"
+		"mother_phone": return "给妈妈打电话"
 	if id in farm.PEOPLE: return farm.PEOPLE[id]
 	if id=="bank": return "岸边抛竿"
 	if placing=="reclaim": return "平整空畦" if id.begins_with("plot") else "拆收箱板"
@@ -484,16 +500,26 @@ func draw_activity(p:Vector2,activity:String,gesture:int) -> void:
 			if gesture==2: block(p.x+13,p.y+2,4,3,"e9d49e")
 
 func draw_workbench() -> void:
-	block(831,255,47,6,"78553d")
-	block(835,260,5,9,"6a503c")
-	block(869,259,5,9,"6a503c")
-	block(835,251,38,5,"c3985e")
+	block(830,253,49,8,"354354")
+	block(834,260,6,10,"354354")
+	block(869,260,6,10,"354354")
+	block(835,260,3,8,"b27757")
+	block(870,260,3,8,"b27757")
+	block(832,252,45,5,"d99b5e")
+	block(832,251,45,2,"ffe0a0")
+	block(839,248,22,4,"9a6370")
+	block(841,247,18,2,"edbd80")
+	block(865,248,7,3,"a5bdc3")
 
 func draw_produce_crate() -> void:
-	block(586,235,28,12,"896744")
-	block(587,235,26,2,"c49e66")
+	block(585,234,30,14,"354354")
+	block(587,236,26,10,"bb7e58")
+	block(587,235,26,2,"ffda8f")
+	block(588,241,24,1,"eab779")
+	for x in [588,599,610]: block(x,237,2,9,"ebba7c")
 	for leaf in 5:
-		block(588+leaf*5,232+(leaf%2)*2,4,4,"93a769")
+		block(588+leaf*5,232+(leaf%2)*2,4,4,"3f8b71")
+		block(589+leaf*5,232+(leaf%2)*2,3,2,"c3e587")
 
 func plant(i: int) -> void:
 	var p:=bed(i)
@@ -554,12 +580,18 @@ func boat() -> void:
 		block(x+18,y-10,3,3,"efc462")
 
 func chest(p:Vector2) -> void:
-	block(p.x-14,p.y-16,30,18,"675a48")
-	block(p.x-13,p.y-16,28,5,"c7ac7c")
-	block(p.x-12,p.y-10,26,10,"9e805d")
-	block(p.x-8,p.y-16,3,16,"786e56")
-	block(p.x+9,p.y-16,3,16,"786e56")
-	block(p.x,p.y-10,4,4,"e5c979")
+	block(p.x-15,p.y-18,32,20,"354354")
+	block(p.x-13,p.y-16,28,5,"efbc7f")
+	block(p.x-12,p.y-10,26,10,"bb7d59")
+	block(p.x-12,p.y-16,25,2,"ffe1a0")
+	block(p.x-12,p.y-5,26,1,"e4a66c")
+	block(p.x-8,p.y-16,3,16,"627b8c")
+	block(p.x+9,p.y-16,3,16,"627b8c")
+	block(p.x-7,p.y-15,1,14,"b6d8d6")
+	block(p.x+10,p.y-15,1,14,"b6d8d6")
+	block(p.x-1,p.y-11,6,6,"354354")
+	block(p.x,p.y-10,4,4,"ffdc83")
+	block(p.x+1,p.y-9,1,2,"b27e60")
 
 func survey(site:int) -> void:
 	var p:=site_position(site)
@@ -622,8 +654,47 @@ func market_stall() -> void:
 	block(320,254,8,1,"807b61")
 	block(320,257,7,1,"807b61")
 
+func draw_story_props() -> void:
+	var chapter=farm.story
+	match farm.s.zone:
+		"storage":
+			if "bamboo_basket" not in chapter.state().cleared:
+				draw_set_transform(Vector2(353,291),0,Vector2(1,0.27))
+				draw_circle(Vector2.ZERO,23,Color("#402f315e"))
+				draw_set_transform(Vector2.ZERO)
+				block(336,263,35,28,"8b633e")
+				block(332,260,43,8,"d0a66b")
+				block(337,261,33,3,"5d4736")
+				for y in range(271,289,4): block(336,y,35,2,"c29457")
+				for x in range(340,370,6): block(x,269,2,17,"d6ac71")
+			var table:=Vector2(508,308) if not chapter.knows("player","note") else Vector2(655,269)
+			draw_set_transform(table,0,Vector2(1,0.29))
+			draw_circle(Vector2.ZERO,32,Color("#402f3150"))
+			draw_set_transform(Vector2.ZERO)
+			for x in [-21,19]: block(table.x+x,table.y-14,6,16,"654c41")
+			draw_set_transform(table+Vector2(0,-22),0,Vector2(1,0.45))
+			draw_circle(Vector2.ZERO,31,Color("#695044"))
+			draw_circle(Vector2(0,-3),28,Color("#b58760"))
+			draw_arc(Vector2(0,-3),26,PI,TAU,22,Color("#d0a07a"),2)
+			draw_set_transform(Vector2.ZERO)
+		"house":
+			block(473,212,25,11,"6b5442")
+			block(473,210,25,4,"d0a56b")
+			block(493,214,2,3,"e4c878")
+			if chapter.knows("player","note"):
+				block(540,262,19,9,"47646a")
+				block(543,258,12,6,"709189")
+				block(548,261,5,5,"aec8a9")
+		"market":
+			if chapter.knows("player","note"):
+				block(829,348,25,11,"6a5345")
+				block(829,345,25,5,"c39961")
+				block(834,343,15,7,"6f7985")
+				block(834,347,15,3,"ede1b5")
+
 func _draw() -> void:
 	if farm==null: return
+	draw_story_props()
 	if farm.s.zone=="market" and farm.s.sold_veg>=8:
 		for x in [483,497,512]:
 			block(x,191,13,9,"855f40")
@@ -677,7 +748,7 @@ func _draw() -> void:
 	if farm.s.minutes>960:
 		var dusk:=clampf((float(farm.s.minutes)-960)/300,0,1)
 		draw_rect(Rect2(0,0,960,540),Color(0.14,0.19,0.31,dusk*0.53))
-		var lamps:Dictionary={"farm":[Vector2(228,177)],"market":[Vector2(550,163),Vector2(851,162)],"house":[Vector2(660,233)],"marsh":[]}
+		var lamps:Dictionary={"farm":[Vector2(228,177)],"market":[Vector2(550,163),Vector2(851,162)],"house":[Vector2(660,233)],"marsh":[],"storage":[Vector2(477,162)]}
 		for light:Vector2 in lamps[farm.s.zone]:
 			draw_circle(light,12,Color(0.97,0.72,0.33,dusk*0.13))
 			draw_circle(light,6,Color(0.99,0.79,0.44,dusk*0.26))

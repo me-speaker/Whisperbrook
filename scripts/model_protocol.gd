@@ -7,7 +7,14 @@ const SOCIAL_SCHEMA={"type":"object","properties":{
 },"required":["line","event_candidate"]}
 const EVENT_TOOL="interpret_resident_event"
 const DAILY_TOOL="plan_daily_activities"
-const BANTER_TOOL="write_resident_exchange"
+const ERRAND_TOOL="plan_world_errand"
+const ERRAND_SCHEMA={"type":"object","properties":{
+	"steps":{"type":"array","items":{"type":"object","properties":{
+		"skill":{"type":"string","enum":["go_to","inspect","report"]},"target":{"type":"string"}
+	},"required":["skill","target"]}},
+	"start_minute":{"type":"integer"},
+	"on_unavailable":{"type":"string","enum":["wait","stop"]}
+},"required":["steps","on_unavailable"]}
 const DAILY_SCHEMA={"type":"object","properties":{
 	"plans":{"type":"array","items":{"type":"object","properties":{
 		"actor":{"type":"string"},"jobs":{"type":"array","items":{"type":"object","properties":{
@@ -16,11 +23,9 @@ const DAILY_SCHEMA={"type":"object","properties":{
 	},"required":["actor","jobs"]}},
 	"question":{"type":"string"}
 }}
-const BANTER_SCHEMA={"type":"object","properties":{
-	"opening":{"type":"string"},"reply":{"type":"string"}
-},"required":["opening","reply"]}
 const EVENT_SCHEMA={"type":"object","properties":{
-	"status":{"type":"string","enum":["schedule","clarify","no_event"]},
+	"status":{"type":"string","enum":["schedule","errand","clarify","no_event"]},
+	"target":{"type":"string"},"agreement_quote":{"type":"string"},"plan":ERRAND_SCHEMA,
 	"question":{"type":"string"},
 	"invite":{"type":"object","properties":{
 		"title":{"type":"string"},"after_days":{"type":"integer"},
@@ -58,9 +63,9 @@ static func payload(p:Dictionary, entry:Dictionary, system:String, context:Dicti
 		DAILY_TOOL:
 			schema=DAILY_SCHEMA
 			description="用已有技能规划角色日程。"
-		BANTER_TOOL:
-			schema=BANTER_SCHEMA
-			description="让两名相遇的居民各说一句。"
+		ERRAND_TOOL:
+			schema=ERRAND_SCHEMA
+			description="为已同意的托付整理可执行步骤。"
 	var words:String=facts.get("request",facts.get("player",""))
 	facts.erase("request")
 	facts.erase("player")

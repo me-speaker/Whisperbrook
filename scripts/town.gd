@@ -5,8 +5,9 @@ const Map = preload("res://scripts/riverbank.gd")
 const Courier = preload("res://scripts/courier.gd")
 const Sounds = preload("res://scripts/sounds.gd")
 const DailyManager = preload("res://scripts/daily_manager.gd")
-const INK:=Color("#274136")
-const CREAM:=Color("#f5ecd5")
+const ChapterUI=preload("res://scripts/chapter_ui.gd")
+const INK:=Color("#293c56")
+const CREAM:=Color("#fff1ce")
 const KIT={"hand":"空手","hoe":"短锄","seed":"种袋","can":"水壶","rod":"竹竿"}
 var kit_buttons:Dictionary={}
 var energy_bar:ProgressBar
@@ -17,6 +18,8 @@ var map=Map.new()
 var ai=Courier.new()
 var sfx=Sounds.new()
 var daily:=DailyManager.new()
+var chapter:=ChapterUI.new(self)
+var dialogue_review=preload("res://scripts/dialogue_review.gd").new(self)
 var hud:=Control.new()
 var title_font:=SystemFont.new()
 var ui_font:=SystemFont.new()
@@ -41,9 +44,15 @@ var last_day:=0
 var clerk_thread:Array=[]
 var loaded:=false
 var save_path:String=Farm.SLOT
+@export var family_opening:=false
 
 func _ready() -> void:
 	loaded=farm.restore(save_path)
+	if not loaded and family_opening:
+		farm.s.calendar_offset=farm.story.data.calendar_offset
+		farm.s.zone="house"
+		farm.s.location=[478,369]
+		farm.s.crop="turnip"
 	title_font.font_names=PackedStringArray(["STZhongsong","SimSun","Noto Serif CJK SC"])
 	ui_font.font_names=PackedStringArray(["Microsoft YaHei UI","Microsoft YaHei","Noto Sans CJK SC"])
 	# Canvas-items stretch renders at window resolution in the original 960×540 world coordinates.
@@ -65,14 +74,18 @@ func _ready() -> void:
 	daily.game=self
 	add_child(daily)
 	update_hud()
-	if not loaded: notify("短锄按 2，选一格草地开畦。背篓里有种子和两份搭箱的木料。",12)
+	if not farm.load_notice.is_empty(): notify(farm.load_notice,12)
+	elif not loaded: notify("爸妈托你先收拾祖宅的杂物间。进正屋后，找后墙的小门。",12)
 
 func plate(bg: Color, border: Color, radius:=5, pad:=8) -> StyleBoxFlat:
 	var box:=StyleBoxFlat.new()
 	box.bg_color=bg
 	box.border_color=border
-	box.set_border_width_all(1)
-	box.set_corner_radius_all(radius)
+	box.set_border_width_all(2)
+	box.set_corner_radius_all(mini(radius,3))
+	box.shadow_color=Color("#17243b55")
+	box.shadow_size=3
+	box.shadow_offset=Vector2(0,2)
 	box.content_margin_left=pad
 	box.content_margin_right=pad
 	box.content_margin_top=5
@@ -96,9 +109,9 @@ func btn(caption: String, fn: Callable, primary:=false) -> Button:
 	b.add_theme_color_override("font_color",CREAM if primary else INK)
 	b.add_theme_color_override("font_hover_color",Color.WHITE)
 	b.add_theme_color_override("font_pressed_color",Color.WHITE)
-	b.add_theme_stylebox_override("normal",plate(INK if primary else Color("#eee2c5"),Color("#a99e79")))
-	b.add_theme_stylebox_override("hover",plate(Color("#52715d"),Color("#e8cb91")))
-	b.add_theme_stylebox_override("pressed",plate(Color("#364f44"),Color("#e8cb91")))
+	b.add_theme_stylebox_override("normal",plate(INK if primary else Color("#fff0d1"),Color("#bb9569")))
+	b.add_theme_stylebox_override("hover",plate(Color("#397d88"),Color("#ffe2a0")))
+	b.add_theme_stylebox_override("pressed",plate(Color("#305565"),Color("#ffd27d")))
 	b.focus_mode=Control.FOCUS_NONE
 	b.pressed.connect(fn)
 	return b
@@ -107,7 +120,7 @@ func panel(at: Vector2, size_:Vector2, color:Color) -> PanelContainer:
 	var p:=PanelContainer.new()
 	p.position=at
 	p.size=size_
-	p.add_theme_stylebox_override("panel",plate(color,Color("#b3ad8666"),4,12))
+	p.add_theme_stylebox_override("panel",plate(color,Color("#d6b47faa"),4,12))
 	hud.add_child(p)
 	return p
 
@@ -161,22 +174,23 @@ func finish_fishing(caught:bool) -> void:
 	else: notify("水线一松，收回了空钩。")
 
 func make_hud() -> void:
-	var top:=panel(Vector2(16,13),Vector2(310,46),Color("#223d35ef"))
+	var top:=panel(Vector2(16,13),Vector2(310,46),Color("#293c56f2"))
 	var bar:=HBoxContainer.new()
 	bar.add_theme_constant_override("separation",14)
 	top.add_child(bar)
 	bar.add_child(lab("柳 汊",25,Color("#f8edcd"),true))
 	clock_label=lab("",14,Color("#e8dcc0"))
 	bar.add_child(clock_label)
-	var tools:=panel(Vector2(720,13),Vector2(224,40),Color("#233d34ec"))
+	var tools:=panel(Vector2(665,13),Vector2(279,40),Color("#293c56f2"))
 	var row:=HBoxContainer.new()
 	tools.add_child(row)
 	wallet=lab("",14,Color("#f7e3ac"))
 	wallet.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	row.add_child(wallet)
 	row.add_child(btn("托运簿",book))
+	row.add_child(btn("家事",chapter.journal))
 	row.add_child(btn("设置",settings_page))
-	var bottom:=panel(Vector2(16,465),Vector2(928,59),Color("#233c33f0"))
+	var bottom:=panel(Vector2(16,465),Vector2(928,59),Color("#293c56f2"))
 	var r:=HBoxContainer.new()
 	r.add_theme_constant_override("separation",8)
 	bottom.add_child(r)
@@ -190,7 +204,7 @@ func make_hud() -> void:
 	energy_bar.show_percentage=false
 	energy_bar.max_value=farm.MAX_ENERGY
 	var fill:=StyleBoxFlat.new()
-	fill.bg_color=Color("#acc880")
+	fill.bg_color=Color("#9edea0")
 	energy_bar.add_theme_stylebox_override("fill",fill)
 	vitals.add_child(energy_bar)
 	for i in KIT.size():
@@ -210,18 +224,22 @@ func make_hud() -> void:
 	r.add_child(btn("日程",daily.page))
 	r.add_child(btn("行囊",bag_page))
 	toast=lab("",15,CREAM)
-	toast.add_theme_stylebox_override("normal",plate(Color("#35493df0"),Color("#c6ba8c"),4,13))
+	toast.add_theme_stylebox_override("normal",plate(Color("#293c56f2"),Color("#c6ba8c"),4,13))
 	toast.position=Vector2(18,422)
 	hud.add_child(toast)
 	toast.hide()
 	marker=lab("",13,CREAM)
-	marker.add_theme_stylebox_override("normal",plate(Color("#263b33e6"),Color("#b8b27f88"),3,6))
+	marker.add_theme_stylebox_override("normal",plate(Color("#293c56f2"),Color("#b8b27f88"),3,6))
 	hud.add_child(marker)
 	marker.hide()
 
 func update_hud() -> void:
 	var t:=int(farm.s.minutes)
-	clock_label.text="%s　%s%02d　%02d:%02d　%s" % [map.ZONE_NAMES[farm.s.zone],farm.SEASONS[farm.season()],farm.season_day(),t/60,t%60,farm.weather(farm.s.day)]
+	var date:="%s%02d"%[farm.SEASONS[farm.season()],farm.season_day()]
+	var opening_dates:Array=farm.story.data.opening_dates
+	if farm.s.calendar_offset==farm.story.data.calendar_offset and farm.s.day<=opening_dates.size():
+		date=opening_dates[int(farm.s.day)-1]
+	clock_label.text="%s　%s　%02d:%02d　%s" % [map.ZONE_NAMES[farm.s.zone],date,t/60,t%60,farm.weather(farm.s.day)]
 	wallet.text="%d 文" % farm.s.coins
 	build_button.text="收起工具" if map.placing!="" else "营造"
 	hint.text="选格 · Esc 收起" if map.placing!="" else ("水量 %d/%d" % [farm.s.water,farm.capacity()] if farm.s.tool=="can" else "E 互动 · 右键行走")
@@ -231,12 +249,18 @@ func update_hud() -> void:
 	for id in KIT:
 		var pick:Button=kit_buttons[id]
 		pick.text=KIT[id] if id!="seed" else farm.ITEMS[farm.s.crop].name
-		pick.modulate=Color.WHITE if id==farm.s.tool else Color("#abae96")
+		pick.modulate=Color.WHITE if id==farm.s.tool else Color("#c4d0ca")
 
 func _process(dt: float) -> void:
 	if not is_instance_valid(clock_label): return
 	update_hud()
 	daily.tick(dt)
+	if not map.paused:
+		var progress:String=farm.story.tick(farm.s.zone,map.positions)
+		if not progress.is_empty():
+			farm.log_line(progress)
+			persist()
+			if farm.story.state().errand.status in ["done","waiting","blocked","covered"]: notify(progress,8)
 	if map.casting:
 		fishing_time+=dt
 		if not map.bite and fishing_time>=bite_at:
@@ -431,6 +455,9 @@ func action(caption:String,fn:Callable,primary:=false) -> void:
 
 func interact(id:String) -> void:
 	if is_instance_valid(popup): return
+	if id.begins_with("story_"):
+		chapter.use_source(id.trim_prefix("story_"))
+		return
 	if map.placing!="":
 		if map.placing=="reclaim":
 			var site:int=-1
@@ -516,6 +543,17 @@ func interact(id:String) -> void:
 		"outside":
 			map.travel("farm",Vector2(235,224))
 			persist()
+		"storage_door":
+			map.travel("storage",Vector2(477,389))
+			persist()
+			if not farm.story.knows("player","note"):
+				sheet("祖宅杂物间","chapter_intro")
+				para(farm.story.data.intro,18)
+				action("从旧竹筐开始",close_sheet,true)
+		"storage_exit":
+			map.travel("house",Vector2(484,250))
+			persist()
+		"mother_phone": chapter.mother()
 		"bed","pantry": home()
 		"stove":
 			sheet("青砖灶台","stove")
@@ -627,6 +665,7 @@ func bag_page() -> void:
 
 func history_page() -> void:
 	sheet("生活手记","history")
+	action("翻开家事手记",chapter.journal)
 	for v in farm.s.visits:
 		if v.state in ["待答","已约","候你"]: para(v.state+" · "+farm.PEOPLE[v.host]+" · "+farm.visit_label(v),15)
 	para("%s · 明日%s　　%s" % [farm.SEASONS[farm.season()],farm.weather(farm.s.day+1),ferry_line()],14)
@@ -752,6 +791,7 @@ func npc_page(id:String) -> void:
 	npc=id
 	sheet(farm.PEOPLE[id],"npc")
 	appointment_card(id)
+	if id==farm.story.data.errand.host: chapter.witness(id)
 	match id:
 		"daughter":
 			para("周叔家的阿菱，发髻上系着两条藕色布带。")
@@ -807,8 +847,7 @@ func npc_page(id:String) -> void:
 						para(msg)))
 	var history:Array=farm.s.talk.get(id,[])
 	if not history.is_empty():
-		if farm.pending_visit(id).is_empty() and farm.meeting_for(id).is_empty() and not history.back().get("registered_visit",false):
-			action("核对这段对话里的邀约",func():review_invitation(id))
+		dialogue_review.controls(id,history.back())
 		for turn in history.slice(-2):
 			para("你："+turn.player+"\n"+farm.PEOPLE[id]+"："+turn.reply,14)
 	var field:=line_input("和"+farm.PEOPLE[id]+"聊一句…")
@@ -839,7 +878,7 @@ func chat(id:String, words:String) -> void:
 	farm.later(8)
 	persist()
 	npc_page(id)
-	if answer.get("event_candidate",false)==true and farm.pending_visit(id).is_empty():
+	if answer.get("event_candidate",false)==true:
 		await review_invitation(id,false)
 	if new_wood_agreement and page=="npc" and npc==id: show_wood_agreement()
 
@@ -847,40 +886,7 @@ func show_wood_agreement() -> void:
 	show_agreement_notice("工坊收料已说定","陆木匠同意收修船的木料，船修好便停。\n每次要送几份，可在托运簿里另行登记。")
 
 func review_invitation(id:String,manual:=true) -> void:
-	if ai.busy:
-		if manual: para("还有回信在路上，稍后再核对。")
-		return
-	if not farm.pending_visit(id).is_empty(): return
-	var history:Array=farm.s.talk.get(id,[])
-	if history.is_empty() or history.back().get("registered_visit",false): return
-	var turn:Dictionary=history.back()
-	var reviewed_day:int=farm.s.day
-	var version:=epoch
-	var feedback:=para("正在核对这份邀约能否登记……")
-	var result:Dictionary=await ai.interpret_event(farm,id)
-	var notice:=""
-	match result.get("status",""):
-		"schedule":
-			if result.get("invite") is Dictionary:
-				if farm.s.day!=reviewed_day:
-					notice="这份邀约跨过了一天，请重新核对时间。"
-				else: notice=farm.propose_visit(id,result.invite)
-				if notice=="":
-					turn.registered_visit=true
-					persist()
-					if epoch==version: npc_page(id)
-					else: notify("新邀约已写入生活手记，等你答复。")
-					return
-			else: notice="邀约的时间或地点还不清楚。"
-		"clarify":
-			notice="还需核对："+str(result.get("question","请和对方商量时间、地点和同行的人。")).left(160)
-		"no_event":
-			if manual: notice="这段对话里还没有可以登记的邀约。"
-		_:
-			notice="这次未能核对邀约，可从对话页重试。"
-	if epoch==version:
-		if notice=="": feedback.queue_free()
-		else: feedback.text=notice
+	await dialogue_review.review(id,manual)
 
 const MODEL_ROLES={"default":"全镇默认","clerk":"账房先生","shop":"阿禾","carpenter":"陆木匠","fisher":"周叔","daughter":"阿菱"}
 

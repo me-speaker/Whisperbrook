@@ -22,6 +22,7 @@ var day_seen:=-1
 var heard:={}
 var player_job:Dictionary={}
 var expected_target:=""
+var running_plan:=false
 
 func _ready() -> void:
 	courier.profiles=game.ai.profiles
@@ -128,6 +129,10 @@ func page() -> void:
 		game.para(game.farm.PEOPLE[id]+"　"+"　".join(summary),13)
 	game.para("我的日程",18)
 	for job in plan.player:
+		if job.get("state","待办")=="待办":
+			game.action("连续执行到时的事项",func():start_player(job,true),true)
+			break
+	for job in plan.player:
 		var state:String=job.get("state","待办")
 		game.para("%s　%s　%s"%[Plan.clock_label(job.minute),Plan.PLAYER_JOBS[job.skill].label,state],14)
 		if state=="待办":
@@ -163,18 +168,20 @@ func draft_player(goal:String) -> void:
 		page(),true)
 	game.action("返回",page)
 
-func start_player(job:Dictionary) -> void:
+func start_player(job:Dictionary,continuous:=false) -> void:
 	if int(game.farm.s.minutes)<job.minute:
 		game.para("这一步从 "+Plan.clock_label(job.minute)+" 开始。")
 		return
 	game.close_sheet()
+	running_plan=continuous
 	player_job=job
 	queue_player_step()
 
 func queue_player_step() -> void:
 	var zone:String=game.farm.s.zone
 	var destination:String=Plan.PLAYER_JOBS[player_job.skill].zone
-	if zone=="house": expected_target="outside"
+	if zone=="storage": expected_target="storage_exit"
+	elif zone=="house": expected_target="outside"
 	elif zone!=destination: expected_target="east" if ZONES.find(zone)<ZONES.find(destination) else "west"
 	else: expected_target=local_target(player_job.skill)
 	game.map.update_spots()
@@ -208,7 +215,7 @@ func local_target(skill:String) -> String:
 
 func arrived(id:String) -> bool:
 	if player_job.is_empty() or id!=expected_target: return false
-	if id in ["east","west","outside"]:
+	if id in ["east","west","outside","storage_exit"]:
 		game.interact(id)
 		queue_player_step()
 		return true
@@ -231,9 +238,20 @@ func arrived(id:String) -> bool:
 			farm.s.tool=previous
 			game.persist()
 		_: game.interact(id)
+	if running_plan:
+		running_plan=false
+		for job in farm.today_plan().player:
+			if job.get("state","待办")!="待办": continue
+			if int(farm.s.minutes)>=job.minute:
+				running_plan=true
+				player_job=job
+				queue_player_step()
+			else: game.notify("已做完到时的事项。下一项从 "+Plan.clock_label(job.minute)+" 开始。")
+			break
 	return true
 
 func stop_player(message:String) -> void:
+	running_plan=false
 	if player_job.is_empty(): return
 	player_job={}
 	expected_target=""

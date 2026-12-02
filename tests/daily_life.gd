@@ -80,6 +80,13 @@ func run() -> void:
 	press(t,"执行：在芦湾")
 	await settle(t)
 	check(farm.s.zone=="marsh" and farm.s.bag.herb==2 and farm.today_plan().player[2].state=="完成","player activity finds its destination across scenes")
+	farm.s.plots[0].wet=false
+	farm.s.water=0
+	farm.today_plan().player=[{"minute":farm.s.minutes,"skill":"fill"},{"minute":farm.s.minutes,"skill":"water"}]
+	t.daily.page()
+	press(t,"连续执行到时的事项")
+	await settle(t)
+	check(farm.s.zone=="farm" and farm.s.plots[0].wet and farm.today_plan().player.all(func(job):return job.state=="完成"),"one confirmation runs the due activities in order")
 
 	farm.s.minutes=420
 	t.map.travel("market",Vector2(650,320))

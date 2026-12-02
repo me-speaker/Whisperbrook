@@ -12,6 +12,8 @@ const ITEMS = {
 const PEOPLE = {"carpenter":"陆木匠","shop":"阿禾","fisher":"周叔","daughter":"阿菱"}
 const VENUES={"dock":"柳下渡口","square":"街口菜市","shed":"木工棚"}
 const VISIT_COMPANIONS={"fisher":{"daughter":"阿菱"}}
+const StoryState=preload("res://scripts/story_state.gd")
+var story=StoryState.new(self)
 const FIELDS = ["bean","turnip","lotus","taro"]
 const CROPS = {"bean":[0,2],"turnip":[0,1,2,3],"lotus":[1],"taro":[2]}
 const SEASONS = ["春","夏","秋","冬"]
@@ -32,6 +34,8 @@ const BUILD = {
 	"chest":{"name":"田头出货箱","wood":2,"minutes":30}
 }
 var s: Dictionary
+var load_notice := ""
+var save_field_types: Dictionary = {}
 
 func upgrade_household(data:Dictionary) -> void:
 	for container in ["bag","box","pantry"]:
@@ -44,6 +48,8 @@ func upgrade_household(data:Dictionary) -> void:
 	if not data.has("last_shipment"): data.last_shipment={}
 	if not data.has("visits"): data.visits=[]
 	if not data.has("daily_plan"): data.daily_plan={}
+	if not data.has("chapter"): data.chapter={"cleared":[],"knowledge":{},"errand":{}}
+	if not data.has("calendar_offset"): data.calendar_offset=0
 
 func today_plan() -> Dictionary:
 	if s.daily_plan.get("day")!=s.day:
@@ -173,12 +179,14 @@ func _init() -> void:
 		"seeds":{"bean":3,"turnip":2},"crop":"bean","plots":[],"rules":{},"wood_day":0,
 		"boat":0,"boat_agreed":false,"sold_veg":0,"ferry":false,"log":[],"talk":{},"chests":[]}
 	upgrade_household(s)
+	for key in s:
+		save_field_types[key] = typeof(s[key])
 
 func season() -> int:
-	return floori((int(s.day)-1)/14.0)%4
+	return floori((int(s.day)+int(s.calendar_offset)-1)/14.0)%4
 
 func season_day() -> int:
-	return (int(s.day)-1)%14+1
+	return (int(s.day)+int(s.calendar_offset)-1)%14+1
 
 func spend(energy:int,minutes:int) -> void:
 	s.energy-=energy
@@ -454,34 +462,104 @@ func inventory(items: Dictionary) -> String:
 	return "空" if bits.is_empty() else "、".join(bits)
 
 func save_to(path: String=SLOT) -> bool:
-	var tmp := FileAccess.open(path+".tmp",FileAccess.WRITE)
+	if prepare_save(s.duplicate(true)).is_empty(): return false
+	var previous := read_save_json(path)
+	if future_version(previous): return false
+	var rotate := not prepare_save(previous).is_empty()
+	var backup := read_save_json(path+".bak")
+	if future_version(backup): return false
+	# Keep a known-good backup when replacing a damaged primary after recovery.
+	if FileAccess.file_exists(path) and not rotate and prepare_save(backup).is_empty():
+		return false
+	var tmp := FileAccess.open(path+".tmp", FileAccess.WRITE)
 	if tmp==null: return false
-	tmp.store_string(JSON.stringify(s))
+	var bytes := JSON.stringify(s).to_utf8_buffer()
+	tmp.store_buffer(bytes)
+	tmp.flush()
+	var written := tmp.get_error()==OK and tmp.get_length()==bytes.size()
 	tmp.close()
-	var fs := DirAccess.open("user://")
-	if fs.file_exists(path):
-		if fs.file_exists(path+".bak"): fs.remove(path+".bak")
-		if fs.rename(path,path+".bak")!=OK: return false
-	return fs.rename(path+".tmp",path)==OK
+	if not written: return false
+	if rotate and DirAccess.rename_absolute(path,path+".bak")!=OK: return false
+	return DirAccess.rename_absolute(path+".tmp",path)==OK
 
 func restore(path: String=SLOT) -> bool:
+	load_notice=""
 	for candidate in [path,path+".bak"]:
 		if not FileAccess.file_exists(candidate): continue
-		var data=JSON.parse_string(FileAccess.get_file_as_string(candidate))
-		if not data is Dictionary or not data.get("plots") is Array: continue
-		if data.get("version")==1 and data.plots.size()==LEGACY_START.size():
-			for i in LEGACY_START.size():
-				if data.plots[i] is Dictionary: data.plots[i]["site"]=LEGACY_START[i]
-			data.chests=[]
-			data.version=2
-		if data.get("version")==2:
-			if not migrate_yard(data): continue
-		if data.get("version")==3 and data.has_all(["bag","box","pantry","seeds"]): upgrade_household(data)
-		if data.get("version")==3 and data.has_all(s.keys()) and valid_yard(data):
-			data.day=int(data.day)
+		var raw := read_save_json(candidate)
+		if future_version(raw):
+			load_notice="存档来自较新的游戏版本，请使用相应版本打开。"
+			return false
+		var data := prepare_save(raw)
+		if not data.is_empty():
 			s=data
+			if candidate!=path: load_notice="已从上一份备份恢复进度。"
 			return true
+		load_notice="存档无法读取，请检查本机的存档文件。"
 	return false
+
+func read_save_json(path:String) -> Dictionary:
+	if not FileAccess.file_exists(path): return {}
+	var parser:=JSON.new()
+	if parser.parse(FileAccess.get_file_as_string(path))!=OK or not parser.data is Dictionary: return {}
+	return parser.data
+
+func whole_number(value:Variant) -> bool:
+	return (value is int or value is float) and is_finite(float(value)) and int(value)==value
+
+func future_version(data:Dictionary) -> bool:
+	return whole_number(data.get("version")) and data.version>3
+
+func prepare_save(data:Dictionary) -> Dictionary:
+	if not data.get("plots") is Array or not whole_number(data.get("version")): return {}
+	if data.version==1:
+		if data.plots.size()!=LEGACY_START.size(): return {}
+		for i in LEGACY_START.size():
+			if not data.plots[i] is Dictionary: return {}
+			data.plots[i].site=LEGACY_START[i]
+		data.chests=[]
+		data.version=2
+	if not data.get("cleared",[]) is Array: return {}
+	for site in data.get("cleared",[]):
+		if not whole_number(site): return {}
+	if data.version==2 and not migrate_yard(data): return {}
+	if data.version!=3: return {}
+	for container in ["bag","box","pantry","seeds"]:
+		if not data.get(container) is Dictionary: return {}
+		for quantity in data[container].values():
+			if not whole_number(quantity) or quantity<0: return {}
+	upgrade_household(data)
+	for key in save_field_types:
+		if save_field_types[key]==TYPE_INT:
+			if not whole_number(data.get(key)): return {}
+			data[key]=int(data[key])
+		elif typeof(data.get(key))!=save_field_types[key]: return {}
+	if data.day<1 or not data.crop in FIELDS or not valid_yard(data) or not valid_chapter(data.chapter): return {}
+	return data
+
+func valid_chapter(chapter:Dictionary) -> bool:
+	if not chapter.get("cleared") is Array or not chapter.get("knowledge") is Dictionary or not chapter.get("errand") is Dictionary:
+		return false
+	for memory_type in ["knowledge","testimonies"]:
+		var records=chapter.get(memory_type,{})
+		if not records is Dictionary: return false
+		for by_actor in records.values():
+			if not by_actor is Dictionary: return false
+			for id in by_actor:
+				var entry=by_actor[id]
+				if not entry is Dictionary or not whole_number(entry.get("day")) or not whole_number(entry.get("minute")):
+					return false
+				if memory_type=="knowledge" and (not story.data.clues.has(id) or not entry.get("from") is String):
+					return false
+	var job:Dictionary=chapter.errand
+	if job.is_empty(): return true
+	if not job.get("host") is String or not job.get("target") is String or not job.get("plan") is Dictionary: return false
+	if not story.validate_plan(job.plan,job.host,job.target): return false
+	if job.get("status") not in ["scheduled","working","waiting","done","covered","blocked"]: return false
+	if not whole_number(job.get("day")) or not whole_number(job.get("minute")) or not whole_number(job.get("step")): return false
+	if job.step<0 or job.step>job.plan.steps.size(): return false
+	if job.status=="working" and job.step==0 and not whole_number(job.get("arrival")): return false
+	return true
 
 func migrate_yard(data:Dictionary) -> bool:
 	if not data.get("chests") is Array: return false
@@ -509,6 +587,7 @@ func valid_yard(data:Dictionary) -> bool:
 	var sites:Array=data.chests.duplicate()
 	for plot in data.plots:
 		if not plot is Dictionary or not plot.has_all(["site","item","age","wet"]): return false
+		if (plot.item!="" and plot.item not in FIELDS) or not whole_number(plot.age) or not plot.wet is bool: return false
 		sites.append(plot.site)
 	var seen:={}
 	for site in sites:
