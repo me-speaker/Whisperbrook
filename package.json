@@ -1,0 +1,20 @@
+{
+  "name": "whisperbrook",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.13.0" },
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "tsc --noEmit && vite build",
+    "start": "node web/server.mjs",
+    "preview": "vite preview --host 0.0.0.0",
+    "test": "tsx --test web/tests/*.test.ts",
+    "tauri": "tauri"
+  },
+  "dependencies": { "@tauri-apps/api": "^2", "@tauri-apps/plugin-http": "^2", "phaser": "3.90.0", "zod": "4.1.12" },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.9.6", "@types/node": "22.19.1",
+    "tsx": "4.20.6", "typescript": "5.9.3", "vite": "6.4.1"
+  }
+}

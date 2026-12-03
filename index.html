@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#26394e">
+  <title>听溪镇 · Whisperbrook</title>
+</head>
+<body>
+  <main class="game-shell" aria-label="听溪镇">
+    <div class="world" id="world" tabindex="0" aria-label="游戏地图，方向键移动，E 互动"></div>
+    <header class="hud">
+      <div class="location panel"><strong>听溪镇</strong><span id="location"></span></div>
+      <nav class="panel" aria-label="游戏菜单">
+        <span id="coins"></span><button data-open="book">托运簿</button><button data-open="family">家事</button><button data-open="settings">设置</button>
+      </nav>
+    </header>
+    <footer class="toolbar panel">
+      <div class="vitals"><span id="energy"></span><meter id="energy-meter" aria-label="体力" min="0" max="40" value="40"></meter></div>
+      <div id="tools" class="tools" aria-label="工具"></div>
+      <p id="hint">正在打开祖宅……</p>
+      <nav aria-label="日常行动">
+        <button data-open="build" id="build">营造</button><button data-open="places">去处</button><button data-open="daily">日程</button><button data-open="bag">行囊</button>
+      </nav>
+    </footer>
+    <div id="toast" role="status" class="toast"></div>
+  </main>
+  <dialog id="sheet" aria-labelledby="sheet-title">
+    <header><h1 id="sheet-title"></h1><form method="dialog"><button aria-label="关闭窗口" value="close">关闭</button></form></header>
+    <div id="sheet-content"></div>
+  </dialog>
+  <script type="module" src="/web/main.ts"></script>
+</body>
+</html>

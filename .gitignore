@@ -3,3 +3,7 @@ exports/
 output/art-review/
 *.tmp
 .env
+node_modules/
+dist/
+src-tauri/target/
+.env.local

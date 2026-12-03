@@ -1,0 +1,12 @@
+[package]
+name = "whisperbrook"
+version = "0.1.0"
+description = "Whisperbrook desktop shell"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2" }
+
+[dependencies]
+tauri = { version = "2" }
+tauri-plugin-http = "2"
